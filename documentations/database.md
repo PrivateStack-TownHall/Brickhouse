@@ -1,25 +1,41 @@
-# BRICKHOUSE seed database
+# Brickhouse database
 
-These JSON files are the **initial / master seed data**. On first launch BRICKHOUSE copies them
-into browser Local Storage (`brickhouse.registry`) and from then on works only on that runtime
-copy. Runtime operations never modify these files. Use *Data Management → Reset to Seed Data* to
-start over from them.
+The registry lives in `applications/server/database/`. Vite dev and preview save changes to the JSON files and browser Local Storage. Static builds use the JSON snapshot bundled at build time and save changes in the browser.
 
-The seed is **imported from the VSG GitHub Repository Registry workbook**
-(`VSG_Repository_Registry_Git_Activity_CLEAN.xlsx`) by `scripts/import_workbook.py`:
-40 applications, 32 GitHub repositories (29 accessible, 3 returning 404), 12 APIs, 6 components,
-2 GitHub organizations and 23 recorded commits. The technology catalog is a generic starter list
-that the workbook does not cover.
+## Registry snapshot
 
-Re-import after the workbook changes:
+The checked-in schema v2 registry has 30 JSON files. The registry API handles 12 entity collections, 13 relationship collections and three objects for categories, settings and ID sequences. The schema version is read separately. Notifications start from `system/notifications.json` and use their own browser storage key.
+
+| Entity | Records | Entity | Records |
+|---|---:|---|---:|
+| Companies | 7 | Deployments | 1 |
+| Applications | 43 | Reviews | 0 |
+| Repositories | 34 | Commits | 1,690 |
+| Components | 6 | Technologies | 39 |
+| APIs | 12 | Infrastructure resources | 2 |
+| Endpoints | 0 | Activities | 18 |
+
+The snapshot contains 1,852 entity records and 114 relationship rows, for 1,966 records in Data Management. The UI counts the 18 activities separately from the 1,834 other entities. These counts describe the checked-in files and change as the registry is edited.
+
+## Backup, restore and reset
+
+- In **Data Management**, choose **Download Backup** to export the registry, settings, activity history and ID sequences as a single JSON file. Notification read state and credentials stay outside the backup.
+- Use **Choose Backup File** to preview a restore. Schema v2 requires all current collections and objects. The app checks record structure and references, shows errors and warnings, and requires `RESTORE` before replacing the data.
+- **Reset** requires `RESET`. In Vite dev and preview it uses the first successfully loaded registry snapshot in the current tab. A reload keeps the snapshot. A new tab can start with a different snapshot. Static builds use the bundled seed.
+- In Vite dev and preview, a restore or reset updates the shared JSON files. The app reconstructs the most recent backup and restore details from the saved activity log on reload.
+
+## Workbook import
+
+The original seed came from `VSG_Repository_Registry_Git_Activity_CLEAN.xlsx`. The workbook contained 40 applications, 32 GitHub repositories, 12 APIs, six components and 23 commits. Subsequent registry edits and Git syncs account for the current snapshot.
+
+Download a backup of the current registry before re-importing. Run these commands from the repository root.
 
 ```bash
 pip install openpyxl
-python3 scripts/import_workbook.py path/to/workbook.xlsx --backup brickhouse-import-backup.json
+python3 applications/server/scripts/import_workbook.py path/to/workbook.xlsx --backup brickhouse-import-backup.json
 ```
 
-The script rewrites the seed and checks its totals against the workbook's OVERVIEW sheet. The
-`--backup` file can be loaded into a running installation through *Data Management → JSON Restore*.
+The importer checks repository counts against the workbook's OVERVIEW sheet and replaces the registry files, including settings and activity history. It preserves the technology catalog. The optional `--backup` file contains the newly imported data.
 
 ### How the workbook maps to BRICKHOUSE
 
@@ -34,7 +50,7 @@ The script rewrites the seed and checks its totals against the workbook's OVERVI
 | "Not provided" / "Not supplied" repositories | No repository record. The application description says the repository was not supplied |
 | Git Activity rows | `core/git-commits.json` (recorded commits; prefix GC) |
 
-**Not in the workbook, so set by default (please review):**
+### Import defaults
 - Lifecycle: every application starts as `development`.
 - Ownership: only name-evident projects are mapped (Orange LMS, Orange Kode Company Profile and
   Orange Scrolls → Orange Kode; Sadino Technology Company Profile → Sadino Technology;
@@ -46,10 +62,10 @@ The script rewrites the seed and checks its totals against the workbook's OVERVI
 
 ```
 core/        entity records (companies, applications, repositories, components, apis,
-             endpoints, deployments, reviews)
+             endpoints, deployments, reviews, commits)
 catalog/     master catalogs (technologies, infrastructure) and option lists (categories)
 relationships/  junction collections – the only place many-to-many links live
-system/      activities, settings, schema-version, id-sequences
+system/      activities, settings, schema-version, id-sequences, notifications
 ```
 
 ## Rules
@@ -60,8 +76,8 @@ system/      activities, settings, schema-version, id-sequences
   issued per prefix.
 - Entities never embed relationship arrays. Direct, single-valued foreign keys stay on the record:
   `applications.ownerId`, `components.applicationId`, `endpoints.apiId`,
-  `deployments.componentId` (+ optional `repositoryId`, `infrastructureId`).
-- A deployment's application is derived through its component and is not stored twice.
+  and the repository reference on each commit and review.
+- A deployment can reference an application, component, repository and infrastructure directly.
 - Technology **version and role** live on the relationship record, never on the catalog entry.
 - Lifecycle values are canonical lowercase: `planning, development, testing, active, maintenance, archived`.
 - Schema v2 (current) added `commits` and `repositories.accessStatus`. Stored v1 data is migrated
@@ -95,17 +111,12 @@ Added because the specification's wizards capture these links and they need a no
 Extra record fields beyond the spec's examples (e.g. `applications.architecture`,
 `apis.serviceType`, `deployments.name`) hold values entered in the wizards.
 
-## Recorded commits
+## Git snapshots
 
-`core/git-commits.json` holds commits that were actually retrieved (SHA, message, URL, UTC time).
-They are a selected snapshot, not full history, and carry no author, branch or pull-request data.
-Progress & Review shows them as **Recorded snapshot** and reports branches, PRs and contributors as
-"not recorded". Commits belong to their repository: deleting a repository removes its commits
-(the delete dialog says so). When no commits are recorded at all, the dashboards fall back to
-clearly labelled sample data.
+`core/git-commits.json` stores each commit's repository, SHA, message, URL and timestamp. Provider syncs can also include the author. Deleting a repository removes its commits.
+
+GitHub sync can save branch and pull request snapshots on the repository record. Progress & Review uses the recorded commits for activity charts. When branch, pull request or author data is missing, the dashboard can generate illustrative values for those fields. When the registry has no commits, it generates sample activity.
 
 ## Reviews
 
-`core/reviews.json` (prefix `REV`) is reserved for optional progress/review snapshots. It is **not**
-an approval workflow. Git commits, branches and pull requests belong to Progress & Review, which in
-v1.0 shows clearly labelled sample data because no Git provider is connected.
+`core/reviews.json` (prefix `REV`) is reserved for optional review snapshots. Progress & Review reads its Git data from the repository and commit collections.
