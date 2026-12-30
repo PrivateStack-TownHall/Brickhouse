@@ -1,0 +1,54 @@
+{
+  "general": {
+    "appName": "BRICKHOUSE",
+    "description": "Application Registry & Ecosystem Inventory for VSG Group",
+    "organization": "VSG Group",
+    "ownerName": "Registry Owner",
+    "theme": "Brickhouse (default)",
+    "lighthouseUrl": "http://localhost:5174"
+  },
+  "preferences": {
+    "themeMode": "light",
+    "dateFormat": "DD MMM YYYY",
+    "timeFormat": "24h"
+  },
+  "integrations": {
+    "github": {
+      "organization": "PrivateStack-TownHall",
+      "apiBaseUrl": "https://api.github.com",
+      "notes": "Repositories also live under vincent-guizot. Not connected: Git data is a recorded snapshot."
+    },
+    "gitlab": {
+      "organization": "",
+      "apiBaseUrl": "https://gitlab.com/api/v4",
+      "notes": ""
+    },
+    "bitbucket": {
+      "organization": "",
+      "apiBaseUrl": "https://api.bitbucket.org/2.0",
+      "notes": ""
+    },
+    "connections": [
+      {
+        "organization": "PrivateStack-TownHall",
+        "apiBaseUrl": "https://api.github.com",
+        "notes": "Repositories also live under vincent-guizot. Not connected: Git data is a recorded snapshot.",
+        "id": "legacy-github",
+        "provider": "github",
+        "name": "GitHub · PrivateStack-TownHall",
+        "lastSyncedAt": "2026-11-29T16:22:31.184Z",
+        "lastRepositoryCount": 15
+      },
+      {
+        "id": "8455e2bc-54eb-4d90-b81c-b03cd353c411",
+        "provider": "github",
+        "name": "vincent-guizot",
+        "organization": "vincent-guizot",
+        "apiBaseUrl": "https://api.github.com",
+        "notes": "",
+        "lastSyncedAt": "2026-11-26T08:40:12.038Z",
+        "lastRepositoryCount": 15
+      }
+    ]
+  }
+}
