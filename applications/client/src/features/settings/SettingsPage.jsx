@@ -229,9 +229,9 @@ function SystemInfo() {
   const fmt = useFormat();
   const rows = [
     ['Application Version', APP_VERSION], ['Schema Version', `v${data.schemaVersion} (app supports v${SCHEMA_VERSION})`],
-    ['Storage Mode', health.storageMode === 'json-files' ? 'Local JSON files + Browser Local Storage' : `Browser Local Storage (${STORAGE_KEY})`], ['Storage Status', health.message],
+    ['Storage Mode', health.storageMode || `Browser Local Storage (${STORAGE_KEY})`], ['Storage Status', health.message],
     ['Last Backup', data.meta?.lastBackupAt ? fmt.dateTime(data.meta.lastBackupAt) : 'Never'],
-    ['Initial Data Source', health.storageMode === 'json-files' ? 'applications/server/database/' : 'Bundled JSON snapshot'],
+    ['Initial Data Source', health.storageMode || 'Bundled JSON snapshot'],
     ['Initialized', fmt.dateTime(data.meta?.initializedAt)],
     ['Architecture', 'React · Vite · single-user registry'],
   ];

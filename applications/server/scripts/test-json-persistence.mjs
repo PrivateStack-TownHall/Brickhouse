@@ -290,6 +290,35 @@ test('Restore rejects malformed records and incomplete current-schema backups', 
   assert.equal((await preview()).ok, false);
 });
 
+test('Restore rejects invalid field types before replacing the registry', async () => {
+  const backup = buildBackup(await readDatabaseFromDisk(fileURLToPath(new URL('../database/', import.meta.url))));
+  const preview = () => readBackupFile({ name: 'backup.json', text: async () => JSON.stringify(backup) });
+  const app = backup.data.applications[0];
+  const tags = app.tags;
+  app.tags = 'invalid';
+  assert.equal((await preview()).ok, false);
+  app.tags = tags;
+  backup.data.settings.general.appName = 42;
+  assert.equal((await preview()).ok, false);
+});
+
+test('Restore rejects missing required references and conflicting API roles', async () => {
+  const backup = buildBackup(await readDatabaseFromDisk(fileURLToPath(new URL('../database/', import.meta.url))));
+  const preview = () => readBackupFile({ name: 'backup.json', text: async () => JSON.stringify(backup) });
+  const component = backup.data.components[0];
+  const parent = component.applicationId;
+  component.applicationId = '';
+  assert.equal((await preview()).ok, false);
+  component.applicationId = parent;
+  const provider = backup.data.applicationApis[0];
+  backup.data.apiConsumers.push({ id: 'AC-999', applicationId: provider.applicationId, apiId: provider.apiId });
+  assert.equal((await preview()).ok, false);
+  backup.data.apiConsumers.pop();
+  const another = backup.data.applications.find(a => a.id !== provider.applicationId);
+  backup.data.applicationApis.push({ ...provider, id: 'AA-999', applicationId: another.id });
+  assert.equal((await preview()).ok, false);
+});
+
 test('TC-5: Offline/static fallback works via localStorage and notifications stay synced without stale ACT items', async () => {
   // 1. Offline / file:// fallback
   const envOffline = withMockBrowserEnv('http://127.0.0.1:0');

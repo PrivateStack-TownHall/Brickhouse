@@ -286,11 +286,12 @@ test('testGitConnection warns on broad classic scopes and supports server-env au
   assert.equal(serverEnv.scopeWarning, null);
 });
 
-test('vite-git-proxy resolves .env.local tokens, masks env-status, and enforces SSRF allow-list', async () => {
+test('Git service resolves .env.local tokens, masks env-status, and enforces SSRF allow-list', async () => {
   const fs = await import('node:fs/promises');
   const os = await import('node:os');
   const path = await import('node:path');
-  const { brickhouseGitProxyPlugin, resolveServerToken, maskToken, isAllowedProxyUrl } = await import('./vite-git-proxy.js');
+  const { GitService } = await import('../services/git.service.js');
+  const { resolveServerToken, maskToken, isAllowedProxyUrl } = await import('../helpers/git.js');
 
   const env = {
     BRICKHOUSE_GITHUB_TOKEN: 'ghp_provider_123456',
@@ -302,56 +303,31 @@ test('vite-git-proxy resolves .env.local tokens, masks env-status, and enforces 
 
   const rootDir = await fs.mkdtemp(path.join(os.tmpdir(), 'bh-git-proxy-'));
   try {
-    const dbDir = path.join(rootDir, 'database');
     await fs.writeFile(path.join(rootDir, '.env.local'), 'BRICKHOUSE_GITHUB_TOKEN=github_pat_secret_abcd\n', 'utf8');
-    assert.equal(await isAllowedProxyUrl(dbDir, 'github', 'https://api.github.com/user'), true);
-    assert.equal(await isAllowedProxyUrl(dbDir, 'github', 'https://evil.example.com/user'), false);
-    assert.equal(await isAllowedProxyUrl(dbDir, 'github', 'http://api.github.com/user'), false);
+    assert.equal(await isAllowedProxyUrl('github', 'https://api.github.com/user'), true);
+    assert.equal(await isAllowedProxyUrl('github', 'https://evil.example.com/user'), false);
+    assert.equal(await isAllowedProxyUrl('github', 'http://api.github.com/user'), false);
 
     let forwardedAuth = null;
-    const plugin = brickhouseGitProxyPlugin({
-      dbDir,
+    const git = new GitService(async () => ({}), {
+      rootDir,
       fetchImpl: async (_url, opts) => {
         forwardedAuth = opts.headers.Authorization;
         return { ok: true, status: 200, headers: new Map([['x-ratelimit-remaining', '4995']]), json: async () => ({ login: 'proxy-user' }) };
       },
     });
-    plugin.configResolved({ envDir: rootDir });
-    let mw;
-    plugin.configureServer({ middlewares: { use: (fn) => { mw = fn; } } });
+    const statusRes = await git.status([{ id: 'c1', provider: 'github', organization: 'team' }]);
+    assert.equal(statusRes.ok, true);
+    assert.equal(JSON.stringify(statusRes).includes('github_pat_secret_abcd'), false);
+    assert.equal(statusRes.statuses.c1.configured, true);
+    assert.equal(statusRes.statuses.c1.masked, 'gith••••abcd');
 
-    const callMw = (method, url, body) => new Promise((resolve) => {
-      const listeners = {};
-      const req = {
-        method,
-        url,
-        on: (ev, fn) => {
-          listeners[ev] = fn;
-          if (ev === 'end') {
-            if (body && listeners.data) listeners.data(Buffer.from(JSON.stringify(body)));
-            fn();
-          }
-        },
-        destroy: () => {},
-      };
-      const res = { statusCode: 200, setHeader: () => {}, end: (txt) => resolve({ status: res.statusCode, raw: txt, body: JSON.parse(txt) }) };
-      mw(req, res, () => resolve({ status: 404 }));
-    });
-
-    const statusRes = await callMw('POST', '/api/git/env-status', { connections: [{ id: 'c1', provider: 'github', organization: 'team' }] });
-    assert.equal(statusRes.status, 200);
-    assert.equal(statusRes.raw.includes('github_pat_secret_abcd'), false);
-    assert.equal(statusRes.body.statuses.c1.configured, true);
-    assert.equal(statusRes.body.statuses.c1.masked, 'gith••••abcd');
-
-    const blockedRes = await callMw('POST', '/api/git/proxy', { url: 'https://evil.example.com/steal', provider: 'github', organization: 'team' });
-    assert.equal(blockedRes.status, 403);
-
-    const proxyRes = await callMw('POST', '/api/git/proxy', { url: 'https://api.github.com/user', provider: 'github', organization: 'team' });
+    await assert.rejects(git.proxy({ url: 'https://evil.example.com/steal', provider: 'github' }), { status: 403 });
+    const proxyRes = await git.proxy({ url: 'https://api.github.com/user', provider: 'github', organization: 'team' });
     assert.equal(proxyRes.status, 200);
     assert.equal(forwardedAuth, 'Bearer github_pat_secret_abcd');
-    assert.equal(proxyRes.raw.includes('github_pat_secret_abcd'), false);
-    assert.equal(proxyRes.body.body.login, 'proxy-user');
+    assert.equal(JSON.stringify(proxyRes).includes('github_pat_secret_abcd'), false);
+    assert.equal(proxyRes.body.login, 'proxy-user');
   } finally {
     await fs.rm(rootDir, { recursive: true, force: true });
   }

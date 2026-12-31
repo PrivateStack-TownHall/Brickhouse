@@ -19,6 +19,8 @@ export function RegistryProvider({ children }) {
   const [health, setHealth] = useState(init.health);
 
   const healthRef = useRef(init.health);
+  const revision = useRef();
+  const conflict = useRef(false);
   const diskEnabledRef = useRef(false);
   const diskQueueRef = useRef(Promise.resolve());
   const [loading, setLoading] = useState(true);
@@ -26,23 +28,26 @@ export function RegistryProvider({ children }) {
 
   const syncDisk = useCallback((ds) => {
     diskQueueRef.current = diskQueueRef.current.then(async () => {
-      const res = await persistDatasetToDisk(ds);
+      if (conflict.current) return;
+      const res = await persistDatasetToDisk(ds, revision.current);
+      if (res.status === 409) conflict.current = true;
+      if (res.ok) revision.current = res.revision;
       if (!diskEnabledRef.current) return;
       if (!res.ok) {
         const next = {
           status: 'error',
           persistence: true,
-          storageMode: 'json-files',
-          message: res.error || 'Failed to save changes to applications/server/database/*.json.',
+          storageMode: healthRef.current.storageMode,
+          message: res.error || 'Failed to save changes to PostgreSQL.',
         };
         healthRef.current = next;
         setHealth(next);
-      } else if (healthRef.current.status === 'error' || healthRef.current.storageMode !== 'json-files') {
+      } else if (healthRef.current.status === 'error') {
         const next = {
           status: 'ok',
           persistence: true,
-          storageMode: 'json-files',
-          message: 'Saved to applications/server/database/*.json and Local Storage.',
+          storageMode: healthRef.current.storageMode,
+          message: 'Saved to PostgreSQL and Local Storage.',
         };
         healthRef.current = next;
         setHealth(next);
@@ -62,6 +67,7 @@ export function RegistryProvider({ children }) {
         setHealth(blocked);
         return;
       }
+      revision.current = res.revision;
       diskEnabledRef.current = true;
       setInitial(res.initial);
       ref.current = res.dataset;
@@ -70,8 +76,8 @@ export function RegistryProvider({ children }) {
       const nextHealth = {
         status: res.saved.ok ? 'ok' : 'error',
         persistence: true,
-        storageMode: 'json-files',
-        message: res.saved.error || 'Connected to applications/server/database/*.json and Local Storage.',
+        storageMode: res.storage,
+        message: res.saved.error || `Connected to ${res.storage}.`,
       };
       healthRef.current = nextHealth;
       setHealth(nextHealth);
@@ -86,12 +92,12 @@ export function RegistryProvider({ children }) {
       const saved = persistDataset(ds);
       let next = h;
       if (!saved.ok) next = { ...h, status: 'error', persistence: true, message: saved.error };
-      else if (enablePersistence || h.status === 'error') {
+      else if (!diskEnabledRef.current && (enablePersistence || h.status === 'error')) {
         next = {
           ...h,
           status: 'ok',
           persistence: true,
-          message: diskEnabledRef.current ? 'Saved to applications/server/database/*.json and Local Storage.' : 'Saved to Local Storage.',
+          message: 'Saved to Local Storage.',
         };
       }
       if (next !== h) { healthRef.current = next; setHealth(next); }
@@ -110,6 +116,9 @@ export function RegistryProvider({ children }) {
   const replaceDataset = useCallback((ds) => commit(ds, { enablePersistence: true }), [commit]);
 
   const value = useMemo(() => ({ data, health, initial, run, replaceDataset, getData: () => ref.current }), [data, health, initial, run, replaceDataset]);
+  if (!health.persistence && health.status === 'error') {
+    return <div role="alert" className="p-4">{health.message} Check the Brickhouse API and reload.</div>;
+  }
   if (loading) return <div role="status" className="p-4">Loading registry…</div>;
   return <RegistryContext.Provider value={value}>{children}</RegistryContext.Provider>;
 }

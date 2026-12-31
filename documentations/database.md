@@ -1,6 +1,31 @@
 # Brickhouse database
 
-The registry lives in `applications/server/database/`. Vite dev and preview save changes to the JSON files and browser Local Storage. Static builds use the JSON snapshot bundled at build time and save changes in the browser.
+## PostgreSQL
+
+The Express API uses database `brickhouse` and schema `brickhouse`. The primary database runs on Neon in AWS Singapore. The independent fallback runs on localhost port 1000. Both use PostgreSQL 17.
+
+From `applications/server/`, run `npm ci`. Create the database first and set `DATABASE_URL` in the ignored profile files using `.env.example` as a template. Use a Neon connection string in `.env.neon` and a local connection string in `.env.local`. Keep database credentials in the server directory.
+
+| Operation | Neon | Local |
+|---|---|---|
+| Initial JSON import | `npm run migrate` | `npm run migrate:local` |
+| Compare with JSON | `npm run verify` | `npm run verify:local` |
+| Check writes with rollback | `npm run check` | `npm run check:local` |
+| Start API | `npm start` | `npm run start:local` |
+
+### Sequelize CLI
+
+From `applications/server/`, run `npm run db:status` to inspect local migration status. The commands `npm run db:migrate` and `npm run db:seed` use the local profile. To target Neon explicitly, use `npx sequelize-cli db:migrate --env neon` and `npx sequelize-cli db:seed:all --env neon`.
+
+The CLI tracks migrations and seeders in the public schema. The initial migration checks an existing registry or creates the 28 tables. The seeder imports only into empty tables and verifies the JSON values. Automatic undo is disabled for the initial schema and seed because they can contain user data.
+
+### Registry import and verification
+
+Migration reads the JSON files in `applications/server/database/`, creates a fresh schema and verifies every source field and array position before commit. An existing schema is checked without overwriting changes. Verification reports differences once the live registry diverges from the seed. Switching profiles requires restarting the server and reloading the browser. Changes stay in the selected database.
+
+The 25 record tables store each row as JSONB with a position column and generated columns for IDs, references and selected fields. The 13 link tables provide 26 foreign keys. Nine direct references bring the total to 35. The remaining three tables hold categories, settings and ID sequences. Settings also tracks schema version, revision and registry metadata. Table names use snake case, for example `brickhouse.application_repositories`.
+
+Static builds embed the JSON snapshot at build time and save changes in the browser.
 
 ## Registry snapshot
 
@@ -22,13 +47,13 @@ The snapshot contains 1,852 entity records and 114 relationship rows, for 1,966 
 - In **Data Management**, choose **Download Backup** to export the registry, settings, activity history and ID sequences as a single JSON file. Notification read state and credentials stay outside the backup.
 - Use **Choose Backup File** to preview a restore. Schema v2 requires all current collections and objects. The app checks record structure and references, shows errors and warnings, and requires `RESTORE` before replacing the data.
 - **Reset** requires `RESET`. In Vite dev and preview it uses the first successfully loaded registry snapshot in the current tab. A reload keeps the snapshot. A new tab can start with a different snapshot. Static builds use the bundled seed.
-- In Vite dev and preview, a restore or reset updates the shared JSON files. The app reconstructs the most recent backup and restore details from the saved activity log on reload.
+- In Vite dev and preview, a restore or reset updates the selected PostgreSQL database. The app reconstructs the most recent backup and restore details from the saved activity log on reload.
 
 ## Workbook import
 
 The original seed came from `VSG_Repository_Registry_Git_Activity_CLEAN.xlsx`. The workbook contained 40 applications, 32 GitHub repositories, 12 APIs, six components and 23 commits. Subsequent registry edits and Git syncs account for the current snapshot.
 
-Download a backup of the current registry before re-importing. Run these commands from the repository root.
+The importer updates the JSON seed. Use JSON Restore with its output to replace an existing PostgreSQL registry. Download a backup of the current registry before re-importing. Run these commands from the repository root.
 
 ```bash
 pip install openpyxl

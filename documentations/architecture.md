@@ -1,6 +1,6 @@
 # Brickhouse architecture
 
-The React client runs in `applications/client/`. Its Vite configuration loads the local JSON and Git middleware from `applications/server/scripts/`. The [database guide](database.md) describes the registry files, workbook import and recovery steps.
+The React client runs in `applications/client/`. Vite forwards `/api/` to the loopback Express server on port 5078. The [database guide](database.md) describes the registry files, workbook import and recovery steps.
 
 ## Pages
 
@@ -57,16 +57,27 @@ applications/client/src/
   helpers/index.js  formatting helpers
   utils/options.js  select options built from registry records
 applications/server/
-  database/       JSON registry, catalog, relationships and system data
-  scripts/        Vite middleware, workbook importer and integration tests
+  api.js          Express startup and shutdown
+  config/         PostgreSQL profiles and Sequelize CLI configuration
+  models/         Model definitions generated from the registry schema
+  migrations/     Initial PostgreSQL schema and foreign keys
+  seeders/        Import the JSON registry into empty tables
+  routes/         Health, registry, Git and Swagger endpoints
+  openapi/        OpenAPI operations and registry schemas
+  controllers/    Request and response handling
+  services/       Registry transactions and Git requests
+  middlewares/    Local access rules and error responses
+  helpers/        Schema SQL, import verification and Git utilities
+  database/       Original JSON seed for import and static builds
+  scripts/        Verification, rollback checks, workbook importer and tests
 ```
 
 ## Runtime flow
 
 1. `main.jsx` mounts the registry, notification and toast providers. The hash router resolves paths such as `#/applications/APP-001` without a server rewrite.
 2. `RegistryProvider` loads browser storage, then checks `GET /api/db/registry` in HTTP mode. The UI waits for this check before mounting the editable pages. A successful response supplies the active dataset and the first snapshot for the tab.
-3. Registry mutations call `run(serviceFn, ...args)`. The service returns a new dataset and a result. Restore and reset use `replaceDataset`. The provider updates the UI and browser storage, then queues a JSON write in Vite dev and preview.
-4. The Vite middleware handles `POST /api/db/registry` and writes only changed collections. The Git proxy handles `/api/git/env-status` and `/api/git/proxy` using credentials from the client environment. Static builds use browser storage and direct provider requests.
+3. Registry mutations call `run(serviceFn, ...args)`. The service returns a new dataset and a result. Restore and reset use `replaceDataset`. The provider updates the UI and browser storage, then queues a versioned API write in Vite dev and preview.
+4. The registry controller passes `POST /api/db/registry` to `RegistryService`. A Sequelize transaction locks the settings row, checks the revision and writes the changed collections with parameterized PostgreSQL queries. A stale revision returns HTTP 409. Export pending edits before reloading. The Git proxy handles `/api/git/env-status` and `/api/git/proxy` using credentials from the client environment. Static builds use browser storage and direct provider requests.
 
 Notifications use the separate `brickhouse.notifications.v1` browser key. The notification provider tracks registry changes and preserves read and dismissal state independently of the registry backup.
 

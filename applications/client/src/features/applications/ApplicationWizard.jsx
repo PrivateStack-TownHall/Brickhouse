@@ -69,7 +69,7 @@ function WizardBody({ app }) {
       { relation: 'applicationRepositories', side: 'from', items: v.repositories },
       { relation: 'applicationComponents', side: 'from', items: v.sharedComponents.map((x) => ({ ...x, role: x.role || 'Shared dependency' })) },
       { relation: 'applicationApis', side: 'from', items: v.providedApis.map((x) => ({ targetId: x.targetId, role: 'provider' })) },
-      { relation: 'apiConsumers', side: 'to', items: v.consumedApis.map((x) => ({ targetId: x.targetId })) },
+      { relation: 'apiConsumers', side: 'to', items: v.consumedApis.filter(x => !v.providedApis.some(p => p.targetId === x.targetId)).map((x) => ({ targetId: x.targetId })) },
       { relation: 'applicationTechnologies', side: 'from', items: APPLICATION_TECH_ROLES.flatMap((r) => v[r.key].map((x) => ({ targetId: x.targetId, role: r.role, version: x.version || '' }))) },
       { relation: 'applicationInfrastructure', side: 'from', items: v.infrastructure },
     ];
@@ -163,11 +163,14 @@ function WizardBody({ app }) {
               help={app ? `${ownComponents.length} own component(s) are linked automatically through their parent application.` : 'Own components are added after creation from the Components page.'} />
           </div>
           <div className="col-lg-6 d-flex flex-column">
-            <MultiSelect fill label="APIs & Services provided" options={sortAsc(providedOptions)} value={v.providedApis} onChange={(x) => set('providedApis', x)}
+            <MultiSelect fill label="APIs & Services provided" options={sortAsc(providedOptions)} value={v.providedApis} onChange={(x) => {
+                set('providedApis', x);
+                set('consumedApis', v.consumedApis.filter(c => !x.some(p => p.targetId === c.targetId)));
+              }}
               help="An API has one provider; APIs provided elsewhere are hidden." />
           </div>
           <div className="col-lg-6 d-flex flex-column">
-            <MultiSelect fill label="APIs & Services consumed" options={sortAsc(apiOptions(data))} value={v.consumedApis} onChange={(x) => set('consumedApis', x)}
+            <MultiSelect fill label="APIs & Services consumed" options={sortAsc(apiOptions(data, a => !v.providedApis.some(p => p.targetId === a.id)))} value={v.consumedApis} onChange={(x) => set('consumedApis', x)}
               help="Internal or third-party APIs called by this application." />
           </div>
           <div className="col-lg-6 d-flex flex-column">

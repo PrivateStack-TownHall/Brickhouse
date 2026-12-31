@@ -4,7 +4,15 @@ Brickhouse tracks VSG Group applications, their owners, repositories, components
 
 ## Run locally
 
-Install Node.js 24 and run these commands from the repository root.
+Use Node.js 24. Configure the server profiles as described in the [PostgreSQL guide](documentations/database.md#postgresql). Start the API from the repository root.
+
+```bash
+cd applications/server
+npm ci
+npm start
+```
+
+The API listens on 127.0.0.1 port 5078 and uses Neon. To use the local fallback, stop the API and run `npm run start:local`. Reload the client after switching databases. Start the client in a second terminal from the repository root.
 
 ```bash
 cd applications/client
@@ -14,12 +22,16 @@ npm run dev
 
 Open [Brickhouse](http://localhost:5173/) or go directly to [an application](http://localhost:5173/#/applications/APP-001). Vite prints the actual address if port 5173 is occupied. Run npm commands from `applications/client/`.
 
+## API documentation
+
+With the API running, open [Swagger UI](http://127.0.0.1:5078/api/docs/) or download the [OpenAPI specification](http://127.0.0.1:5078/api/openapi.json). Swagger UI uses the active server profile. The registry POST replaces the full snapshot. Its example uses an invalid revision, so it returns HTTP 409 without saving changes.
+
 ## Build and preview
 
 | Command | Result |
 |---|---|
 | `npm run build` | Static site in `dist/` |
-| `npm run preview` | Serve the standard build locally with JSON persistence and the Git proxy |
+| `npm run preview` | Serve the standard build locally with the PostgreSQL API and Git proxy |
 | `npm run build:single` | Open `dist-single/index.html` directly from disk |
 
 The client uses React 19, React Router, Vite, Bootstrap and Recharts. Hash routing works on static hosts and with the single-file build.
@@ -27,12 +39,12 @@ The client uses React 19, React Router, Vite, Bootstrap and Recharts. Hash routi
 ## Project structure
 
 - `applications/client/` contains the React app, static assets and logo checks.
-- `applications/server/` contains the JSON registry, Vite middleware, workbook importer and integration tests.
+- `applications/server/` contains the Express API, Sequelize PostgreSQL models, CLI migrations and seeders, JSON source files and integration tests.
 - `documentations/` contains the [architecture and page guide](documentations/architecture.md) and [database and workbook guide](documentations/database.md).
 
 ## Data
 
-Vite dev and preview save changes to `applications/server/database/` through `/api/db/registry` and to browser Local Storage. A static deployment uses browser storage and the JSON snapshot embedded at build time.
+Vite dev and preview forward `/api/` requests to the local Express API. Registry changes are saved in the selected PostgreSQL database and cached in browser Local Storage. Neon and the local database are independent after import. A static deployment uses browser storage and the JSON snapshot embedded at build time.
 
 Use **Data Management** to export a backup before replacing the registry. In Vite dev and preview, Reset restores the first snapshot loaded in the current tab. Static builds reset to the bundled snapshot. See [backup, restore and reset](documentations/database.md#backup-restore-and-reset).
 
