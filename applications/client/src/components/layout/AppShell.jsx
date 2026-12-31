@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Outlet, useLocation } from 'react-router';
+import { useOutlet, useLocation } from 'react-router';
 import { AnimatePresence, motion } from 'framer-motion';
 import { AlertTriangle } from 'lucide-react';
 import AppSidebar from './AppSidebar';
@@ -23,6 +23,8 @@ export default function AppShell() {
   const { data, health } = useRegistry();
   const [open, setOpen] = useState(false);
   const { pathname } = useLocation();
+  // Keep the exiting page's outlet until its animation finishes.
+  const outlet = useOutlet();
   useTheme(data.settings.preferences.themeMode);
   useEffect(() => { setOpen(false); window.scrollTo(0, 0); }, [pathname]);
   useEffect(() => { document.title = 'Brickhouse'; }, []);
@@ -43,7 +45,7 @@ export default function AppShell() {
               key={pathname}
               {...PAGE_TRANSITION}
             >
-              <Outlet />
+              {outlet}
             </motion.div>
           </AnimatePresence>
         </main>

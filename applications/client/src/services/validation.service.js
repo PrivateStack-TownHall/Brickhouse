@@ -3,7 +3,7 @@
 import {
   ENTITIES, RELATIONS, FOREIGN_KEYS, LIFECYCLES, ENTITY_KEYS, RELATION_KEYS, SCHEMA_VERSION,
   TECHNOLOGY_STATUSES, INFRASTRUCTURE_STATUSES, DEPLOYMENT_STATUSES, ACCESS_STATUSES,
-} from './schema';
+} from './schema.js';
 
 const isBlank = (v) => v === undefined || v === null || (typeof v === 'string' && v.trim() === '') || (Array.isArray(v) && v.length === 0);
 const isUrl = (v) => {
@@ -49,6 +49,10 @@ export function validateRecord(entity, values, ds, { id = null } = {}) {
   return errors;
 }
 
+const listFields = ['tags', 'topics', 'capabilities', 'environments'];
+const isTextList = value => Array.isArray(value) && value.every(item => typeof item === 'string');
+const isObject = value => value !== null && typeof value === 'object' && !Array.isArray(value);
+
 /** Full data-quality scan. Returns a list of issues. */
 export function validateDataset(ds) {
   const issues = [];
@@ -63,6 +67,16 @@ export function validateDataset(ds) {
     ids[key] = seen;
     for (const r of rows) {
       if (!r || typeof r !== 'object' || !r.id) { add('error', 'missing-required', key, null, `A ${def.label.toLowerCase()} record has no ID.`); continue; }
+      for (const field of ['id', 'name', 'code', 'logoUrl', 'sha', 'committedAt']) {
+        if (r[field] != null && typeof r[field] !== 'string') {
+          add('error', 'invalid-type', key, r.id, `${key}.${field} must be text.`);
+        }
+      }
+      for (const field of listFields) {
+        if (r[field] != null && !isTextList(r[field])) {
+          add('error', 'invalid-type', key, r.id, `${key}.${field} must be a list of text values.`);
+        }
+      }
       if (seen.has(r.id)) add('error', 'duplicate-id', key, r.id, `Duplicate ID ${r.id} in ${def.plural}.`);
       seen.add(r.id);
       if (!String(r.id).startsWith(def.prefix + '-')) add('warning', 'invalid-id', key, r.id, `ID ${r.id} does not use the ${def.prefix} prefix.`);
@@ -84,6 +98,9 @@ export function validateDataset(ds) {
   for (const fk of FOREIGN_KEYS) {
     for (const r of ds[fk.entity] || []) {
       const v = r[fk.field];
+      if (fk.required && isBlank(v) && fk.field !== 'ownerId') {
+        add('error', 'invalid-fk', fk.entity, r.id, `${r.id} requires ${fk.field}.`);
+      }
       if (!isBlank(v) && ids[fk.target] && !ids[fk.target].has(v)) {
         add('error', 'invalid-fk', fk.entity, r.id, `${r.id}.${fk.field} points to missing ${ENTITIES[fk.target].label.toLowerCase()} ${v}.`);
       }
@@ -112,12 +129,18 @@ export function validateDataset(ds) {
   // An API may only have one provider application.
   const providers = {};
   for (const r of ds.applicationApis || []) providers[r.apiId] = (providers[r.apiId] || 0) + 1;
-  Object.entries(providers).filter(([, n]) => n > 1).forEach(([apiId]) => add('warning', 'multiple-providers', 'applicationApis', apiId, `${apiId} has more than one provider application.`));
+  Object.entries(providers).filter(([, n]) => n > 1).forEach(([apiId]) => add('error', 'multiple-providers', 'applicationApis', apiId, `${apiId} has more than one provider application.`));
+  for (const link of ds.apiConsumers || []) {
+    if (ds.applicationApis?.some(p => p.apiId === link.apiId && p.applicationId === link.applicationId)) {
+      add('error', 'provider-consumer', 'apiConsumers', link.id, 'An application cannot consume its own API.');
+    }
+  }
   return issues;
 }
 
 export const QUALITY_CHECKS = [
   { type: 'missing-required', label: 'Missing required fields' },
+  { type: 'invalid-type', label: 'Invalid field types' },
   { type: 'duplicate-id', label: 'Duplicate IDs' },
   { type: 'invalid-fk', label: 'Invalid foreign keys' },
   { type: 'orphaned-relationship', label: 'Orphaned relationships' },
@@ -149,7 +172,23 @@ export function validateBackup(obj) {
     if (data[k] === undefined && v < SCHEMA_VERSION) continue;
     if (!data[k] || typeof data[k] !== 'object' || Array.isArray(data[k])) errors.push(`"${k}" must be an object.`);
   }
-  if (data.categories && Object.values(data.categories).some((values) => !Array.isArray(values) || values.some((v) => typeof v !== 'string'))) {
+  for (const section of ['general', 'preferences']) {
+    const values = data.settings?.[section];
+    if (values !== undefined && (!isObject(values) || Object.values(values).some(value => typeof value !== 'string'))) {
+      errors.push(`Settings for ${section} must contain text values.`);
+    }
+  }
+  const connections = data.settings?.integrations?.connections;
+  if (connections !== undefined && (!Array.isArray(connections) || connections.some(c => !isObject(c)))) {
+    errors.push('Integration connections must be a list of objects.');
+  }
+  if (data.idSequences && Object.values(data.idSequences).some(n => !Number.isSafeInteger(n) || n < 0)) {
+    errors.push('ID sequences must be non-negative integers.');
+  }
+  if (data.meta != null && (!isObject(data.meta) || (data.meta.source != null && typeof data.meta.source !== 'string'))) {
+    errors.push('Invalid registry metadata.');
+  }
+  if (data.categories && Object.values(data.categories).some((values) => !isTextList(values))) {
     errors.push('Category lists must contain text values.');
   }
   return { ok: errors.length === 0, errors };

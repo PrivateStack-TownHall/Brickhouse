@@ -70,7 +70,13 @@ function Body({ api }) {
 
   const providerSelects = (
     <>
-      <div className="col-md-6"><FormSelect label="Owner / Provider Application" options={applicationOptions(data)} {...bindSelect('providerId')} placeholder="None (external service)" help="An API is provided by one application." /></div>
+      <div className="col-md-6"><FormSelect label="Owner / Provider Application" options={applicationOptions(data)} {...bindSelect('providerId')} onChange={(providerId) => {
+        set('providerId', providerId);
+        set('consumers', v.consumers.filter(c => c.targetId !== providerId));
+        if (providerId && data.components.find(c => c.id === v.relatedComponent)?.applicationId !== providerId) {
+          set('relatedComponent', '');
+        }
+      }} placeholder="None (external service)" help="An API is provided by one application." /></div>
       <div className="col-md-6"><FormSelect label="Related Component" options={componentOptions(data, (c) => !v.providerId || c.applicationId === v.providerId)} {...bindSelect('relatedComponent')} placeholder="None" help="The component that implements this API." /></div>
     </>
   );
