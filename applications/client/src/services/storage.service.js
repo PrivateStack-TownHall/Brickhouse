@@ -1,7 +1,7 @@
 // Centralized Local Storage service.
 // 1. Load seed JSON  2. Check Local Storage  3. Initialize from seed when empty
 // 4. Persist  5. Hand the active dataset to the app.
-// The local Vite server persists registry changes to JSON. Static builds use browser storage.
+// The API persists registry changes to PostgreSQL. Static builds use browser storage.
 import { STORAGE_KEY, SCHEMA_VERSION, ENTITY_KEYS, RELATION_KEYS, DEFAULT_SETTINGS } from './schema';
 import { buildSeedDataset } from './seed';
 import { validateDataset } from './validation.service';
@@ -142,17 +142,17 @@ export function persistDataset(ds) {
   }
 }
 
-// Vite serves the current JSON modules again on reload. Keep the first successful
-// disk snapshot for this tab so a reset still has a stable starting point.
-function sessionSeed(initial) {
+// Keep reset snapshots separate when the user switches databases.
+function sessionSeed(initial, source) {
+  const key = SESSION_SEED_KEY + '.' + source;
   try {
     const store = window.sessionStorage;
-    const raw = store.getItem(SESSION_SEED_KEY);
+    const raw = store.getItem(key);
     if (raw) {
       const snapshot = JSON.parse(raw);
       return validateDataset(snapshot).some((i) => i.severity === 'error') ? null : snapshot;
     }
-    store.setItem(SESSION_SEED_KEY, JSON.stringify(initial));
+    store.setItem(key, JSON.stringify(initial));
     return initial;
   } catch {
     return null;
@@ -165,12 +165,12 @@ export async function loadDatasetFromDisk() {
   try {
     res = await fetch(DB_API_ENDPOINT, { cache: 'no-store' });
   } catch {
-    return { ok: false, available: false };
+    return { ok: false, available: true, error: 'The registry API is unreachable. No changes have been saved.' };
   }
   try {
     const ct = res.headers.get('content-type') || '';
-    if (!ct.includes('application/json')) return { ok: false, available: false };
-    if (!res.ok) return { ok: false, available: true, error: `Could not load the JSON registry (HTTP ${res.status}).` };
+    if (!res.ok && res.status !== 404) return { ok: false, available: true, error: `Could not load the registry (HTTP ${res.status}).` };
+    if (!ct.includes('application/json') || res.status === 404) return { ok: false, available: false };
     const body = await res.json();
     const rawDataset = body?.dataset;
     if (!body?.ok || !rawDataset || typeof rawDataset !== 'object' || !Array.isArray(rawDataset.applications)) {
@@ -180,6 +180,12 @@ export async function loadDatasetFromDisk() {
       return { ok: false, available: true, error: 'The JSON registry uses a newer schema version.' };
     }
     const seed = buildSeedDataset();
+    if (body.storage) {
+      // Keep intentional catalog deletions when the server has an authoritative snapshot.
+      seed.companies = [];
+      seed.technologies = [];
+      seed.categories.technologyCategories = [];
+    }
     const { dataset: migrated, applied } = migrateDataset(rawDataset);
     const activities = migrated.activities || [];
     const backup = activities.findLast((a) => a.action === 'Backup exported');
@@ -198,15 +204,15 @@ export async function loadDatasetFromDisk() {
     if (applied.length) {
       ds = appendSystemActivity(ds, 'Schema migrated', `Dataset migrated ${applied.join(', ')}; user data preserved.`);
     }
-    const initial = sessionSeed(ds);
+    const initial = sessionSeed(ds, body.storage || 'json');
     const saved = persistDataset(ds);
-    return { ok: true, available: true, migrated: applied.length > 0, dataset: ds, initial, saved };
+    return { ok: true, available: true, migrated: applied.length > 0, dataset: ds, initial, saved, revision: body.revision, storage: body.storage };
   } catch (error) {
     return { ok: false, available: true, error: error.message };
   }
 }
 
-export async function persistDatasetToDisk(ds) {
+export async function persistDatasetToDisk(ds, revision) {
   if (!canUseDiskApi()) return { ok: false, unavailable: true };
   try {
     // Do not set `keepalive: true`: browsers enforce a 64 KiB body limit on keepalive requests,
@@ -214,18 +220,19 @@ export async function persistDatasetToDisk(ds) {
     const res = await fetch(DB_API_ENDPOINT, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ dataset: ds }),
+      body: JSON.stringify({ dataset: ds, revision }),
     });
     if (!res.ok) {
-      let msg = `Failed to save database JSON files (HTTP ${res.status}).`;
+      let msg = `Failed to save registry (HTTP ${res.status}).`;
       try {
         const errBody = await res.json();
         if (errBody?.error) msg = errBody.error;
       } catch { /* ignore */ }
-      return { ok: false, error: msg };
+      return { ok: false, status: res.status, error: msg };
     }
     const body = await res.json();
-    return { ok: true, written: body.written || [], unchanged: body.unchanged || [] };
+    if (!body.ok || (revision && !body.revision)) return { ok: false, error: 'Missing save confirmation.' };
+    return { ok: true, revision: body.revision, written: body.written || [], unchanged: body.unchanged || [] };
   } catch (e) {
     return { ok: false, unavailable: true, error: String(e?.message || e) };
   }

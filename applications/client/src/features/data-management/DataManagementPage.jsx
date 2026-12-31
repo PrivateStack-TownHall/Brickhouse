@@ -122,19 +122,19 @@ export default function DataManagementPage() {
                 <input ref={fileRef} type="file" accept="application/json,.json" className="d-none" onChange={onFile} />
                 <button type="button" className="btn btn-secondary" onClick={() => fileRef.current?.click()}><Upload size={16} />Choose Backup File</button>
               </ActionRow>
-              <ActionRow icon={RotateCcw} tone="danger" title={health.storageMode === 'json-files' ? 'Reset to Initial Snapshot' : 'Reset to Seed Data'} text={initial === null ? 'The initial snapshot is unavailable. Restore a backup instead.' : initial ? 'Restores the registry snapshot from when this tab first connected. Requires typed confirmation.' : 'Restores the bundled seed data. Requires typed confirmation.'}>
+              <ActionRow icon={RotateCcw} tone="danger" title={health.storageMode ? 'Reset to Initial Snapshot' : 'Reset to Seed Data'} text={initial === null ? 'The initial snapshot is unavailable. Restore a backup instead.' : initial ? 'Restores the registry snapshot from when this tab first connected. Requires typed confirmation.' : 'Restores the bundled seed data. Requires typed confirmation.'}>
                 <button type="button" className="btn btn-outline-danger" disabled={initial === null} onClick={() => setConfirmReset(true)}><RotateCcw size={16} />Reset…</button>
               </ActionRow>
             </SectionCard>
           </div>
           <div className="col-xl-5">
             <SectionCard flush={false} title="Storage" bodyClassName="d-flex flex-column gap-2 small">
-              <InfoRow label="Storage mode" value={health.storageMode === 'json-files' ? 'Local JSON Files (applications/server/database/) + Local Storage' : 'Browser Local Storage'} />
+              <InfoRow label="Storage mode" value={health.storageMode || 'Browser Local Storage'} />
               <InfoRow label="Storage key" value={<span className="mono">{STORAGE_KEY}</span>} />
               <InfoRow label="Status" value={<StatusBadge value={health.persistence && health.status !== 'error' ? 'ok' : 'error'} label={health.persistence && health.status !== 'error' ? 'Persisting' : 'Not persisting'} />} />
               <InfoRow label="Message" value={health.message} />
               <InfoRow label="Size" value={formatBytes(usage.bytes)} />
-              <InfoRow label="Initial data source" value={data.meta?.source?.startsWith('backup:') ? `Restored from ${data.meta.source.slice(7)}` : data.meta?.source === 'database' ? 'Local JSON Files (applications/server/database/)' : 'Seed JSON (applications/server/database/)'} />
+              <InfoRow label="Initial data source" value={data.meta?.source?.startsWith('backup:') ? `Restored from ${data.meta.source.slice(7)}` : health.storageMode || 'Bundled JSON snapshot'} />
               <InfoRow label="Initialized" value={fmt.dateTime(data.meta?.initializedAt)} />
               <InfoRow label="Last restore" value={data.meta?.lastRestoreAt ? fmt.dateTime(data.meta.lastRestoreAt) : '—'} />
               {usage.hasRecovery && (
@@ -150,12 +150,12 @@ export default function DataManagementPage() {
       {section === 'datasets' && (
         <div className="bh-card">
           <DataTable rows={datasetRows} rowKey={(r) => r.key} pageSize={40} columns={[
-            { key: 'file', label: 'File', render: (r) => <span className="mono">applications/server/database/{r.file}</span> },
+            { key: 'file', label: 'Source file', render: (r) => <span className="mono">applications/server/database/{r.file}</span> },
             { key: 'key', label: 'Collection', render: (r) => <span className="mono">{r.key}</span> },
             { key: 'kind', label: 'Kind' },
             { key: 'records', label: 'Records', align: 'right' },
             { key: 'issues', label: 'Issues', align: 'right', sortValue: (r) => issueCount(r.key), render: (r) => (issueCount(r.key) ? <span className="text-danger fw-semibold">{issueCount(r.key)}</span> : <CheckCircle2 size={15} color="var(--bh-success)" />) },
-          ]} footerNote={health.storageMode === 'json-files' ? 'CRUD changes are saved automatically to applications/server/database/*.json' : 'seed files are read-only in static mode'} />
+          ]} footerNote={health.storageMode ? `Changes are saved to ${health.storageMode}` : 'seed files are read-only in static mode'} />
         </div>
       )}
 
