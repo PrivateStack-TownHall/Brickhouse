@@ -203,7 +203,9 @@ export default function IntegrationCard({
                   <div className="text-warning-emphasis bg-warning-subtle rounded p-2 mt-2">
                     Rate limit exhausted (0 remaining){report.skippedCount ? ` — stopped early (${report.skippedCount} remaining ${report.skippedCount === 1 ? 'repository' : 'repositories'} skipped)` : ''}.
                     {report.rateLimitReset ? ` Quota resets at ${fmt.dateTime(report.rateLimitReset)}.` : ''}
-                    {' '}Enter a Personal Access Token (PAT) above for 5,000 requests/hour.
+                    {' '}{serverTokenStatus.statuses?.[connection.id]?.configured
+                      ? 'Retry after the quota resets.'
+                      : 'Configure a Personal Access Token in .env for authenticated requests.'}
                   </div>
                 )}
                 {report.successes.some((s) => s.truncated) && (

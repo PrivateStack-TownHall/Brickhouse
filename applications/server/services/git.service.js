@@ -50,7 +50,8 @@ export class GitService {
       headers,
       signal: AbortSignal.timeout(20000),
       credentials: 'omit',
-      redirect: 'error',
+      // Report moved repositories without forwarding credentials to a redirect target.
+      redirect: 'manual',
       referrerPolicy: 'no-referrer',
     });
 

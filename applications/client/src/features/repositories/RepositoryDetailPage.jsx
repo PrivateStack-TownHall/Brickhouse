@@ -87,9 +87,12 @@ export default function RepositoryDetailPage() {
         toast(msg, 'error', { skipNotification: true });
         notify({ kind: 'sync', tone: 'danger', title: `GitHub sync failed · ${repo.name}`, message: msg, to: `/repositories/${repo.id}` });
       } else {
-        const msg = `Synced ${res.added} new commits, ${res.branches} branches, ${res.prs} PRs.`;
-        toast(`Synced from GitHub: ${res.added} new commits, ${res.branches} branches, ${res.prs} PRs.`, 'success');
-        notify({ kind: 'sync', tone: 'success', title: `GitHub sync · ${repo.name}`, message: msg, to: `/repositories/${repo.id}` });
+        const msg = sync.rateLimited
+          ? `Synced ${res.added} new commits. GitHub rate limit reached while fetching repository details.`
+          : sync.failures.length ? sync.failures[0].message
+            : `Synced ${res.added} new commits, ${res.branches} branches, ${res.prs} PRs.`;
+        toast(msg, sync.failures.length ? 'error' : 'success', { skipNotification: true });
+        notify({ kind: 'sync', tone: sync.failures.length ? 'warning' : 'success', title: `GitHub sync · ${repo.name}`, message: msg, to: `/repositories/${repo.id}` });
       }
     } catch (e) {
       toast(e.message, 'error', { skipNotification: true });
