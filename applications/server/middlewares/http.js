@@ -15,6 +15,6 @@ export function handleError(err, req, res, next) {
   if (status >= 500) console.error('Request failed', code || err.type || err.name);
   res.status(status).json({
     ok: false,
-    error: status === 503 ? 'Database unavailable.' : 'Registry update rejected.',
+    error: status === 503 ? 'Database unavailable.' : err.status === 409 ? err.message : 'Request rejected.',
   });
 }
