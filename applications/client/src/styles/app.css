@@ -435,6 +435,9 @@ a { text-decoration: none; }
 .bh-filterbar .form-select { width: 140px; min-width: 120px; flex: 0 0 140px; min-height: 36px; font-size: 14px; }
 .bh-filterbar .bh-search input { min-height: 36px; }
 .bh-filterbar > .btn, .bh-filterbar .bh-toolbar-right { flex-shrink: 0; white-space: nowrap; }
+.bh-notifications .form-check-input { width: 16px; height: 16px; cursor: pointer; }
+.bh-notifications .form-check-input:indeterminate { background-color: var(--bh-orange); border-color: var(--bh-orange); }
+.bh-notifications .bh-notif-msg { overflow-wrap: anywhere; }
 .bh-search { position: relative; }
 .bh-search svg { position: absolute; left: 11px; top: 50%; transform: translateY(-50%); color: var(--bh-text-subtle); pointer-events: none; }
 .bh-search input { padding-left: 34px; }

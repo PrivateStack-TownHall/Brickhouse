@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import { useNavigate } from 'react-router';
 import {
-  Bell, CheckCheck, Trash2, RefreshCw, AlertTriangle, Activity, ExternalLink, X, Check,
+  Bell, CheckCheck, Trash2, RefreshCw, AlertTriangle, Activity, ExternalLink, X, Check, Mail,
 } from 'lucide-react';
 import PageHeader from '../../components/common/PageHeader';
 import SummaryCards from '../../components/common/SummaryCards';
@@ -15,17 +15,25 @@ import { useNotifications } from '../../hooks/useNotifications';
 import { useFormat } from '../../hooks/useFormat';
 import { usePagination } from '../../hooks/usePagination';
 import { NOTIFICATION_KIND_META } from '../../constants/ui';
+import { localDateKey } from '../../helpers';
+import { importReport } from '../../services/notifications-api';
 
 export default function NotificationsPage() {
-  const { notifications, unreadCount, markRead, markAllRead, removeNotification, clearNotifications } = useNotifications();
+  const {
+    notifications, unreadCount, markRead, markAllRead, setRead, removeNotifications, clearNotifications, error, profile,
+  } = useNotifications();
+  const report = profile === 'neon' && importReport();
   const fmt = useFormat();
   const navigate = useNavigate();
 
   const [search, setSearch] = useState('');
   const [status, setStatus] = useState('all'); // all | unread | read
   const [kind, setKind] = useState('all');     // all | sync | alerts | activity
+  const [from, setFrom] = useState('');
+  const [to, setTo] = useState('');
+  const [checkedIds, setCheckedIds] = useState(new Set());
   const [selected, setSelected] = useState(null);
-  const [confirmAction, setConfirmAction] = useState(null); // { type: 'single' | 'read' | 'all', item? }
+  const [confirmAction, setConfirmAction] = useState(null);
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -36,9 +44,13 @@ export default function NotificationsPage() {
       if (kind === 'alerts' && n.kind !== 'error' && n.kind !== 'deployment') return false;
       if (kind === 'activity' && n.kind !== 'activity') return false;
       if (q && !`${n.title} ${n.message}`.toLowerCase().includes(q)) return false;
+      if (from || to) {
+        const day = localDateKey(n.createdAt);
+        if (!day || (from && day < from) || (to && day > to)) return false;
+      }
       return true;
     });
-  }, [notifications, search, status, kind]);
+  }, [notifications, search, status, kind, from, to]);
 
   const { page: safePage, pageSize, setPage, setPageSize, pages, visible } = usePagination(filtered, 10);
 
@@ -46,35 +58,60 @@ export default function NotificationsPage() {
   const alertCount = notifications.filter((n) => n.kind === 'error' || n.kind === 'deployment').length;
   const activityCount = notifications.filter((n) => n.kind === 'activity').length;
   const hasRead = notifications.some((n) => n.read);
-  const filtersActive = Boolean(search.trim() || status !== 'all' || kind !== 'all');
+  const filtersActive = Boolean(search.trim() || status !== 'all' || kind !== 'all' || from || to);
+
+  const checked = filtered.filter((n) => checkedIds.has(n.id));
+  const pageChecked = visible.filter((n) => checkedIds.has(n.id)).length;
+  const resetSelection = () => setCheckedIds(new Set());
+  const toggleSelection = (items, include) => {
+    setCheckedIds((prev) => {
+      const next = new Set(prev);
+      for (const item of items) {
+        if (include) next.add(item.id);
+        else next.delete(item.id);
+      }
+      return next;
+    });
+  };
+  const markChecked = (read) => {
+    setRead(checked.map((n) => n.id), read);
+    resetSelection();
+  };
+
+  const changeFilter = (setter, value) => {
+    setter(value);
+    resetSelection();
+    setPage(1);
+  };
 
   const clearFilters = () => {
     setSearch('');
     setStatus('all');
     setKind('all');
-    setPage(1);
+    setFrom('');
+    changeFilter(setTo, '');
   };
 
   const summary = [
     {
       key: 'total', label: 'Total Notifications', value: notifications.length, icon: Bell, tone: 'orange',
-      onClick: () => { setStatus('all'); setKind('all'); setPage(1); }, active: status === 'all' && kind === 'all',
+      onClick: clearFilters, active: !filtersActive,
     },
     {
       key: 'unread', label: 'Unread', value: unreadCount, icon: CheckCheck, tone: 'info',
-      onClick: () => { setStatus(status === 'unread' ? 'all' : 'unread'); setPage(1); }, active: status === 'unread',
+      onClick: () => changeFilter(setStatus, status === 'unread' ? 'all' : 'unread'), active: status === 'unread',
     },
     {
       key: 'sync', label: 'Git Syncs', value: syncCount, icon: RefreshCw, tone: 'success',
-      onClick: () => { setKind(kind === 'sync' ? 'all' : 'sync'); setPage(1); }, active: kind === 'sync',
+      onClick: () => changeFilter(setKind, kind === 'sync' ? 'all' : 'sync'), active: kind === 'sync',
     },
     {
       key: 'alerts', label: 'Errors & Failed', value: alertCount, icon: AlertTriangle, tone: 'danger',
-      onClick: () => { setKind(kind === 'alerts' ? 'all' : 'alerts'); setPage(1); }, active: kind === 'alerts',
+      onClick: () => changeFilter(setKind, kind === 'alerts' ? 'all' : 'alerts'), active: kind === 'alerts',
     },
     {
       key: 'activity', label: 'Registry Events', value: activityCount, icon: Activity, tone: 'navy',
-      onClick: () => { setKind(kind === 'activity' ? 'all' : 'activity'); setPage(1); }, active: kind === 'activity',
+      onClick: () => changeFilter(setKind, kind === 'activity' ? 'all' : 'activity'), active: kind === 'activity',
     },
   ];
 
@@ -85,29 +122,39 @@ export default function NotificationsPage() {
 
   const readCount = notifications.filter((n) => n.read).length;
 
-  const confirmMeta = confirmAction?.type === 'single'
-    ? {
-        title: 'Dismiss notification?',
-        message: `Are you sure you want to remove "${confirmAction.item?.title}" from your notifications?`,
-        confirmLabel: 'Dismiss',
-      }
-    : confirmAction?.type === 'read'
-      ? {
-          title: 'Clear read notifications?',
-          message: `Remove ${readCount} read ${readCount === 1 ? 'notification' : 'notifications'} from the list?`,
-          confirmLabel: 'Clear read',
-        }
-      : {
-          title: 'Clear all notifications?',
-          message: `Remove all ${notifications.length} ${notifications.length === 1 ? 'notification' : 'notifications'} from the list?`,
-          confirmLabel: 'Clear all',
-        };
+  const confirmOptions = {
+    single: {
+      title: 'Dismiss notification?',
+      message: `Remove "${confirmAction?.item?.title}" from your notifications?`,
+      confirmLabel: 'Dismiss',
+    },
+    bulk: {
+      title: 'Delete selected notifications?',
+      message: confirmAction?.ids?.length === 1
+        ? 'Delete the selected notification?'
+        : `Delete ${confirmAction?.ids?.length} selected notifications?`,
+      confirmLabel: 'Delete',
+    },
+    read: {
+      title: 'Clear read notifications?',
+      message: `Remove ${readCount} read ${readCount === 1 ? 'notification' : 'notifications'} from the list?`,
+      confirmLabel: 'Clear read',
+    },
+    all: {
+      title: 'Clear all notifications?',
+      message: `Remove all ${notifications.length} ${notifications.length === 1 ? 'notification' : 'notifications'} from the list?`,
+      confirmLabel: 'Clear all',
+    },
+  };
 
   const handleConfirm = () => {
     if (!confirmAction) return;
     if (confirmAction.type === 'single' && confirmAction.item) {
-      removeNotification(confirmAction.item.id);
+      removeNotifications([confirmAction.item.id]);
       if (selected?.id === confirmAction.item.id) setSelected(null);
+    } else if (confirmAction.type === 'bulk') {
+      removeNotifications(confirmAction.ids);
+      resetSelection();
     } else if (confirmAction.type === 'read') {
       clearNotifications('read');
       if (selected?.read) setSelected(null);
@@ -138,47 +185,103 @@ export default function NotificationsPage() {
         )}
       />
 
+      {error && <div className="alert alert-danger" role="alert">{error}. Reload to retry.</div>}
+      {report && (
+        <p className="small text-muted">
+          Imported from this browser · {report.count} notifications · {report.unique} unique IDs
+          {report.conflicts > 0 && ` · ${report.conflicts} read status conflicts (existing status retained)`}
+        </p>
+      )}
       <SummaryCards items={summary} min={160} />
 
-      <div className="bh-card">
+      <div className="bh-card bh-notifications">
         <FilterBar
           search={search}
-          onSearch={(val) => { setSearch(val); setPage(1); }}
-          searchSize="sm"
+          onSearch={(val) => changeFilter(setSearch, val)}
           placeholder="Search notifications…"
           active={filtersActive}
           onClear={clearFilters}
         >
           <select
-            className="form-select form-select-sm"
-            style={{ width: 'auto' }}
+            className="form-select"
             aria-label="Filter by status"
             value={status}
-            onChange={(e) => { setStatus(e.target.value); setPage(1); }}
+            onChange={(e) => changeFilter(setStatus, e.target.value)}
           >
-            <option value="all">Status: All</option>
+            <option value="all">All statuses</option>
             <option value="unread">Unread only</option>
             <option value="read">Read only</option>
           </select>
           <select
-            className="form-select form-select-sm"
-            style={{ width: 'auto' }}
+            className="form-select"
             aria-label="Filter by type"
             value={kind}
-            onChange={(e) => { setKind(e.target.value); setPage(1); }}
+            onChange={(e) => changeFilter(setKind, e.target.value)}
           >
-            <option value="all">Type: All</option>
+            <option value="all">All types</option>
             <option value="sync">Git Sync</option>
             <option value="alerts">Errors & Failed Deployments</option>
             <option value="activity">Registry Events</option>
           </select>
+          <label className="d-flex align-items-center gap-2 small text-muted">
+            From
+            <input type="date" className="form-control" value={from} max={to || undefined}
+              onChange={(e) => changeFilter(setFrom, e.target.value)} />
+          </label>
+          <label className="d-flex align-items-center gap-2 small text-muted">
+            To
+            <input type="date" className="form-control" value={to} min={from || undefined}
+              onChange={(e) => changeFilter(setTo, e.target.value)} />
+          </label>
         </FilterBar>
+
+        {visible.length > 0 && (
+          <div className="d-flex align-items-center flex-wrap gap-2 px-3 py-2 border-bottom">
+            <label className="d-flex align-items-center gap-2 small">
+              <input
+                type="checkbox"
+                className="form-check-input m-0"
+                checked={pageChecked === visible.length}
+                ref={(input) => { if (input) input.indeterminate = pageChecked > 0 && pageChecked < visible.length; }}
+                onChange={(e) => toggleSelection(visible, e.target.checked)}
+              />
+              Select page
+            </label>
+            {pages > 1 && checked.length < filtered.length && (
+              <button type="button" className="btn btn-ghost btn-sm" onClick={() => toggleSelection(filtered, true)}>
+                Select all {filtered.length} results
+              </button>
+            )}
+            {checked.length > 0 && (
+              <>
+                <span className="bh-chip" role="status">{checked.length} selected</span>
+                <button type="button" className="btn btn-ghost btn-sm" onClick={resetSelection}>Deselect all</button>
+                <div className="d-flex flex-wrap gap-2 ms-auto">
+                  <button type="button" className="btn btn-secondary btn-sm" disabled={checked.every((n) => n.read)}
+                    onClick={() => markChecked(true)}>
+                    <CheckCheck size={15} />Mark as read
+                  </button>
+                  <button type="button" className="btn btn-secondary btn-sm" disabled={checked.every((n) => !n.read)}
+                    onClick={() => markChecked(false)}>
+                    <Mail size={15} />Mark as unread
+                  </button>
+                  <button type="button" className="btn btn-outline-danger btn-sm"
+                    onClick={() => setConfirmAction({ type: 'bulk', ids: checked.map((n) => n.id) })}>
+                    <Trash2 size={15} />Delete
+                  </button>
+                </div>
+              </>
+            )}
+          </div>
+        )}
 
         {visible.length === 0 ? (
           <EmptyState
             icon={Bell}
             title={notifications.length === 0 ? 'No notifications yet' : 'No matching notifications'}
-            message={notifications.length === 0
+            message={from && to && from > to
+              ? 'Choose an end date on or after the start date.'
+              : notifications.length === 0
               ? 'Git syncs, failed deployments, errors, and key registry updates will appear here.'
               : 'Try adjusting your search or filter criteria.'}
           />
@@ -189,6 +292,11 @@ export default function NotificationsPage() {
               const Icon = meta.icon;
               return (
                 <div key={n.id} className={`bh-notif-item border ${!n.read ? 'unread' : ''}`} style={{ borderColor: 'var(--bh-border)' }}>
+                  <label className="d-flex align-items-center ps-3">
+                    <input type="checkbox" className="form-check-input m-0"
+                      aria-label={`Select ${n.title}, ${fmt.dateTime(n.createdAt)}`}
+                      checked={checkedIds.has(n.id)} onChange={(e) => toggleSelection([n], e.target.checked)} />
+                  </label>
                   <button type="button" className="bh-notif-btn" onClick={() => openNote(n)}>
                     <span className={`bh-notif-icon bh-tone-${n.tone || 'info'}`}>
                       <Icon size={16} />
@@ -211,7 +319,12 @@ export default function NotificationsPage() {
                     )}
                   </button>
                   <div className="d-flex align-items-center gap-1 pe-2">
-                    {!n.read && (
+                    {n.read ? (
+                      <button type="button" className="btn btn-ghost btn-icon btn-sm" title="Mark as unread"
+                        aria-label={`Mark ${n.title} as unread`} onClick={() => setRead([n.id], false)}>
+                        <Mail size={14} />
+                      </button>
+                    ) : (
                       <button
                         type="button"
                         className="btn btn-ghost btn-icon btn-sm"
@@ -303,9 +416,7 @@ export default function NotificationsPage() {
 
       <ConfirmDialog
         open={Boolean(confirmAction)}
-        title={confirmMeta.title}
-        message={confirmMeta.message}
-        confirmLabel={confirmMeta.confirmLabel}
+        {...confirmOptions[confirmAction?.type]}
         tone="danger"
         onConfirm={handleConfirm}
         onCancel={() => setConfirmAction(null)}
