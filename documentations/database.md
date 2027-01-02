@@ -11,13 +11,14 @@ From `applications/server/`, run `npm ci`. Create the database first and set `DA
 | Initial JSON import | `npm run migrate` | `npm run migrate:local` |
 | Compare with JSON | `npm run verify` | `npm run verify:local` |
 | Check writes with rollback | `npm run check` | `npm run check:local` |
-| Start API | `npm start` | `npm run start:local` |
+| Start API | `npm start` (5078) | `npm run start:local` (5078) |
+| Start Vite in applications/client | `npm run dev` (5077) | `npm run dev` (5077) |
 
 ### Sequelize CLI
 
 From `applications/server/`, run `npm run db:status` to inspect local migration status. The commands `npm run db:migrate` and `npm run db:seed` use the local profile. To target Neon explicitly, use `npx sequelize-cli db:migrate --env neon` and `npx sequelize-cli db:seed:all --env neon`.
 
-The CLI tracks migrations and seeders in the public schema. The initial migration checks an existing registry or creates the 28 tables. The seeder imports only into empty tables and verifies the JSON values. Automatic undo is disabled for the initial schema and seed because they can contain user data.
+The CLI tracks migrations and seeders in the public schema. The initial migration checks an existing registry or creates its 28 tables. The second adds `brickhouse.notifications` as table 29. Run both CLI migrations before starting the API. The seeder imports only into empty tables and verifies the JSON values. Automatic undo is disabled because these tables can contain user data.
 
 ### Registry import and verification
 
@@ -29,7 +30,13 @@ Static builds embed the JSON snapshot at build time and save changes in the brow
 
 ## Registry snapshot
 
-The checked-in schema v2 registry has 30 JSON files. The registry API handles 12 entity collections, 13 relationship collections and three objects for categories, settings and ID sequences. The schema version is read separately. Notifications start from `system/notifications.json` and use their own browser storage key.
+The checked-in schema v2 registry has 30 JSON files. The registry API handles 12 entity collections, 13 relationship collections and three objects for categories, settings and ID sequences. The schema version is read separately.
+
+### Notifications
+
+See [Notifications](notifications.md) for browser inbox import, backup receipts and bulk actions. Each browser profile and origin has its own legacy inbox.
+
+Notifications are stored separately from registry JSON exports. To initialize an empty local inbox from Neon, run `npm run notifications:copy` in the server directory. For a full database copy, follow [Backup and local fallback](backup-and-fallback.md).
 
 | Entity | Records | Entity | Records |
 |---|---:|---|---:|
@@ -140,7 +147,7 @@ Extra record fields beyond the spec's examples (e.g. `applications.architecture`
 
 `core/git-commits.json` stores each commit's repository, SHA, message, URL and timestamp. Provider syncs can also include the author. Deleting a repository removes its commits.
 
-GitHub sync can save branch and pull request snapshots on the repository record. Progress & Review uses the recorded commits for activity charts. When branch, pull request or author data is missing, the dashboard can generate illustrative values for those fields. When the registry has no commits, it generates sample activity.
+GitHub sync saves branches and pull requests on each repository record. Progress & Review uses recorded data when commits or branch and PR lists exist. Missing details remain unavailable. Sample activity appears only when there is no recorded Git data. See [Git sync and Progress & Review](git-sync.md) for the dashboard rules.
 
 ## Reviews
 
