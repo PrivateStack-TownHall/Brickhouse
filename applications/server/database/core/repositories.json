@@ -2417,11 +2417,11 @@
   },
   {
     "id": "REPO-026",
-    "name": "bootcamp-study-case",
-    "code": "bootcamp-study-case",
+    "name": "commerce-core",
+    "code": "commerce-core",
     "provider": "GitHub",
     "organization": "PrivateStack-TownHall",
-    "url": "https://github.com/PrivateStack-TownHall/bootcamp-study-case",
+    "url": "https://github.com/PrivateStack-TownHall/commerce-core",
     "type": "learning-resource",
     "mainBranch": "main",
     "language": "TypeScript",
@@ -2470,7 +2470,7 @@
         "status": "merged",
         "author": "vincent-guizot",
         "createdAt": "2026-08-29T16:16:47Z",
-        "url": "https://github.com/PrivateStack-TownHall/bootcamp-study-case/pull/6"
+        "url": "https://github.com/PrivateStack-TownHall/commerce-core/pull/6"
       },
       {
         "number": 5,
@@ -2478,7 +2478,7 @@
         "status": "merged",
         "author": "vincent-guizot",
         "createdAt": "2026-08-29T15:58:59Z",
-        "url": "https://github.com/PrivateStack-TownHall/bootcamp-study-case/pull/5"
+        "url": "https://github.com/PrivateStack-TownHall/commerce-core/pull/5"
       },
       {
         "number": 4,
@@ -2486,7 +2486,7 @@
         "status": "merged",
         "author": "vincent-guizot",
         "createdAt": "2026-08-29T15:33:15Z",
-        "url": "https://github.com/PrivateStack-TownHall/bootcamp-study-case/pull/4"
+        "url": "https://github.com/PrivateStack-TownHall/commerce-core/pull/4"
       },
       {
         "number": 3,
@@ -2494,7 +2494,7 @@
         "status": "merged",
         "author": "vincent-guizot",
         "createdAt": "2026-08-29T11:45:42Z",
-        "url": "https://github.com/PrivateStack-TownHall/bootcamp-study-case/pull/3"
+        "url": "https://github.com/PrivateStack-TownHall/commerce-core/pull/3"
       },
       {
         "number": 2,
@@ -2502,7 +2502,7 @@
         "status": "merged",
         "author": "vincent-guizot",
         "createdAt": "2026-08-29T10:27:35Z",
-        "url": "https://github.com/PrivateStack-TownHall/bootcamp-study-case/pull/2"
+        "url": "https://github.com/PrivateStack-TownHall/commerce-core/pull/2"
       },
       {
         "number": 1,
@@ -2510,7 +2510,7 @@
         "status": "merged",
         "author": "vincent-guizot",
         "createdAt": "2026-06-16T22:34:53Z",
-        "url": "https://github.com/PrivateStack-TownHall/bootcamp-study-case/pull/1"
+        "url": "https://github.com/PrivateStack-TownHall/commerce-core/pull/1"
       }
     ],
     "syncedAt": "2026-11-29T16:22:31.184Z"
