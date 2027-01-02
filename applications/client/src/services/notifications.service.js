@@ -88,50 +88,40 @@ export function addNotification(state, entry) {
   return { ...state, items };
 }
 
-export function markNotificationRead(state, id) {
+export function setNotificationsRead(state, ids, read) {
+  const selected = new Set(ids);
   let changed = false;
   const items = (state.items || []).map((item) => {
-    if (item.id !== id || item.read) return item;
+    if (!selected.has(item.id) || Boolean(item.read) === read) return item;
     changed = true;
-    return { ...item, read: true };
+    return { ...item, read };
   });
   return changed ? { ...state, items } : state;
-}
-
-export function markAllNotificationsRead(state) {
-  if (!(state.items || []).some((x) => !x.read)) return state;
-  return { ...state, items: state.items.map((x) => (x.read ? x : { ...x, read: true })) };
 }
 
 function failedKeyOf(id) {
   return String(id || '').startsWith('dep-fail:') ? String(id).slice('dep-fail:'.length) : null;
 }
 
-export function removeNotification(state, id) {
-  const nextItems = (state.items || []).filter((x) => x.id !== id);
-  if (nextItems.length === (state.items || []).length) return state;
-  const fk = failedKeyOf(id);
-  const dismissedFailedKeys = fk
-    ? [...new Set([...(state.dismissedFailedKeys || []), fk])]
-    : (state.dismissedFailedKeys || []);
-  const dismissedIds = [...new Set([...(state.dismissedIds || []), id])].slice(-MAX_DISMISSED);
-  return { ...state, items: nextItems, dismissedIds, dismissedFailedKeys };
-}
-
-export function clearNotifications(state, mode = 'all') {
+export function removeNotifications(state, ids) {
+  const selected = new Set(ids);
   const current = state.items || [];
-  const removed = mode === 'read' ? current.filter((x) => x.read) : current;
+  const removed = current.filter((x) => selected.has(x.id));
   if (!removed.length) return state;
-  const kept = mode === 'read' ? current.filter((x) => !x.read) : [];
   const removedIds = removed.map((x) => x.id).filter(Boolean);
   const dismissedKeys = removed.map((x) => failedKeyOf(x.id)).filter(Boolean);
   return {
     ...state,
-    items: kept,
+    items: current.filter((x) => !selected.has(x.id)),
     dismissedIds: [...new Set([...(state.dismissedIds || []), ...removedIds])].slice(-MAX_DISMISSED),
     dismissedFailedKeys: [...new Set([...(state.dismissedFailedKeys || []), ...dismissedKeys])],
-    clearedAt: mode === 'all' ? new Date().toISOString() : state.clearedAt || null,
   };
+}
+
+export function clearNotifications(state, mode = 'all') {
+  const ids = (state.items || []).filter((x) => mode === 'all' || x.read).map((x) => x.id);
+  const next = removeNotifications(state, ids);
+  return mode === 'all' && next !== state ? { ...next, clearedAt: new Date().toISOString() } : next;
 }
 
 function sortByNewest(items) {
@@ -149,7 +139,7 @@ function isBeforeClear(iso, clearedAt) {
  * Keep failed deployment notifications aligned with active `failed` deployment records.
  * Dismissed failed deployments stay hidden until their `updatedAt` / `lastDeployedAt` changes.
  */
-export function syncFailedDeployments(state, deployments = []) {
+export function syncFailedDeployments(state, deployments = [], limit = MAX_NOTIFICATIONS) {
   const failed = (deployments || []).filter((d) => d.status === 'failed');
   const activeMap = new Map(failed.map((d) => [`${d.id}@${d.updatedAt || d.lastDeployedAt || ''}`, d]));
   const dismissed = new Set(state.dismissedFailedKeys || []);
@@ -190,7 +180,7 @@ export function syncFailedDeployments(state, deployments = []) {
   if (!changed) return state;
   return {
     ...state,
-    items: sortByNewest([...additions, ...keptItems]).slice(0, MAX_NOTIFICATIONS),
+    items: sortByNewest([...additions, ...keptItems]).slice(0, limit),
     dismissedFailedKeys: nextDismissed,
   };
 }
@@ -313,8 +303,8 @@ function buildRepositoryNotifications(repositories = [], commits = [], existingI
  * Reconcile notifications against the active registry dataset (`deployments`, `repositories`, `commits`, `activities`).
  * Idempotent: returns the exact same state reference when nothing changes.
  */
-export function syncRegistryNotifications(state, data = {}) {
-  let next = syncFailedDeployments(state, data.deployments);
+export function syncRegistryNotifications(state, data = {}, limit = MAX_NOTIFICATIONS) {
+  let next = syncFailedDeployments(state, data.deployments, limit);
   const dismissedIds = new Set(next.dismissedIds || []);
   const { additions: repoNotes, activeInaccId } = buildRepositoryNotifications(data.repositories, data.commits, next.items);
 
@@ -338,7 +328,7 @@ export function syncRegistryNotifications(state, data = {}) {
   });
 
   const existingIds = new Set(keptItems.map((x) => x.id));
-  const activityNotes = notificationsFromActivities(data.activities || []).slice(-MAX_NOTIFICATIONS);
+  const activityNotes = notificationsFromActivities(data.activities || []).slice(-limit);
   const seedNotes = Array.isArray(seedNotifications) ? seedNotifications.filter((x) => x?.id) : [];
   const candidates = [...repoNotes, ...activityNotes, ...seedNotes];
   const additions = [];
@@ -350,7 +340,7 @@ export function syncRegistryNotifications(state, data = {}) {
   }
 
   if (additions.length) {
-    const merged = sortByNewest([...additions, ...keptItems]).slice(0, MAX_NOTIFICATIONS);
+    const merged = sortByNewest([...additions, ...keptItems]).slice(0, limit);
     const mergedIds = merged.map((x) => x.id);
     const prevIds = (next.items || []).map((x) => x.id);
     if (mergedIds.length !== prevIds.length || mergedIds.some((id, idx) => id !== prevIds[idx])) {
@@ -361,4 +351,15 @@ export function syncRegistryNotifications(state, data = {}) {
 
   if (!changed) return state;
   return { ...next, items: keptItems };
+}
+
+export function pendingNotifications(state, data) {
+  const existing = new Set(state.items.map(item => item.id));
+  const next = syncRegistryNotifications(state, data, Infinity);
+  const current = new Set(next.items.map(item => item.id));
+  const dismissed = new Set(state.dismissedIds);
+  return {
+    items: next.items.filter(item => !existing.has(item.id) && !dismissed.has(item.id)),
+    expiredIds: state.items.filter(item => !current.has(item.id)).map(item => item.id),
+  };
 }
