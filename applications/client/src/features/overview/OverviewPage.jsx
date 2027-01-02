@@ -51,8 +51,11 @@ export default function OverviewPage() {
   const [months, setMonths] = useState(6);
 
   const gitData = useMemo(() => buildGitData(data), [data]);
-  const git = useMemo(() => summarizeGit(gitData, { days: period, grouping: 'day' }), [gitData, period]);
+  const yearly = period === 365;
+  const grouping = yearly ? 'month' : 'day';
+  const git = useMemo(() => summarizeGit(gitData, { days: period, grouping }), [gitData, period, grouping]);
   const previousCommits = useMemo(() => summarizeGit(gitData, { days: period * 2, grouping: 'month' }).totals.commits - git.totals.commits, [gitData, period, git]);
+  const commitChange = pctChange(git.totals.commits, previousCommits);
   const issues = useMemo(() => validateDataset(data), [data]);
   const errors = issues.filter((i) => i.severity === 'error');
   const inaccessible = data.repositories.filter((r) => r.accessStatus === 'inaccessible').length;
@@ -66,11 +69,15 @@ export default function OverviewPage() {
   ];
   const lifecycle = LIFECYCLES.map((l) => ({ key: l, label: titleCase(l), value: data.applications.filter((a) => a.lifecycle === l).length, color: LIFECYCLE_BAR[l][0], text: LIFECYCLE_BAR[l][1] }));
   const recent = [...data.applications].sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt))).slice(0, 5);
-  const bars = git.series.map((b) => ({
-    value: b.value,
-    label: period === 7 ? new Date(b.date).toLocaleDateString('en', { weekday: 'short' }) : `${shortMonth(b.date)} ${new Date(b.date).getDate()}`,
-    tooltip: fmt.date(b.date),
-  }));
+  const bars = git.series.map(({ date, value }) => {
+    const day = new Date(date);
+    if (yearly) {
+      const month = shortMonth(day);
+      return { value, label: `${month} ${String(day.getFullYear()).slice(-2)}`, tooltip: `${month} ${day.getFullYear()}` };
+    }
+    const label = period === 7 ? day.toLocaleDateString('en', { weekday: 'short' }) : `${shortMonth(day)} ${day.getDate()}`;
+    return { value, label, tooltip: fmt.date(day) };
+  });
   const registrations = useMemo(() => {
     const now = new Date();
     return Array.from({ length: months }, (_, i) => {
@@ -109,18 +116,18 @@ export default function OverviewPage() {
 
       <motion.div className="row g-4 mb-4" initial={{ opacity: 0, y: 14 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.32, delay: 0.12 }}>
         <div className="col-12">
-          <SectionCard icon={Code2} title="Commit Activity" subtitle="Number of code commits per day across all repositories." badge={<GitSourceBadge source={gitData.source} />}
+          <SectionCard icon={Code2} title="Commit Activity" subtitle={`Number of code commits per ${grouping} across all repositories.`} badge={<GitSourceBadge source={gitData.source} />}
             actions={<SelectMenu ariaLabel="Commit period" value={period} onChange={setPeriod} options={OVERVIEW_PERIODS} />}>
             <div className="d-flex align-items-end gap-4 mb-2 flex-wrap">
               <div>
                 <div style={{ fontSize: 34, fontWeight: 800, lineHeight: 1 }}>{git.totals.commits}</div>
                 <div className="text-muted small mt-1">Total Commits</div>
               </div>
-              <div className="pb-1"><Trend delta={pctChange(git.totals.commits, previousCommits)} percent label={pctChange(git.totals.commits, previousCommits) === null ? 'no commits in previous period' : `vs. previous ${period} days`} /></div>
+              <div className="pb-1"><Trend delta={commitChange} percent label={commitChange === null ? 'no commits in previous period' : `vs. previous ${yearly ? 'year' : `${period} days`}`} /></div>
             </div>
-            <BarChart data={bars} gradient valueLabel="commits" ariaLabel="Commits per day" maxTicks={period === 7 ? 7 : 14} height={200} maxBar={24} />
+            <BarChart data={bars} gradient valueLabel="commits" ariaLabel={`Commits per ${grouping}`} maxTicks={period === 7 ? 7 : 14} height={200} maxBar={yearly ? 64 : 24} />
             <div className="d-flex justify-content-between align-items-center mt-2 small text-subtle">
-              <span>{gitData.source.kind === 'recorded' ? `${gitData.source.synced ? 'Synced' : 'Recorded'} snapshot, not full history` : 'Illustrative — no commits recorded'}</span>
+              <span>{gitData.source.kind === 'recorded' ? gitData.source.description : 'Illustrative — no commits recorded'}</span>
               <Link to="/progress" className="d-inline-flex align-items-center gap-1">Progress & Review <ArrowRight size={13} /></Link>
             </div>
           </SectionCard>
