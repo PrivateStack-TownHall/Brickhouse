@@ -145,26 +145,23 @@ export default function ImagesPage() {
         <FilterBar
           search={search}
           onSearch={(val) => { setSearch(val); setPage(1); }}
-          searchSize="sm"
-          placeholder="Search application name, ID, code…"
+          placeholder="Search images…"
           active={filtersActive}
           onClear={clearFilters}
         >
           {sourceFilter !== 'missing' && formatOptions.length > 1 && (
             <select
-              className="form-select form-select-sm"
-              style={{ width: 'auto' }}
+              className="form-select"
               aria-label="Filter by image format"
               value={formatFilter}
               onChange={(e) => { setFormatFilter(e.target.value); setPage(1); }}
             >
-              <option value="all">Format: All</option>
+              <option value="all">All formats</option>
               {formatOptions.map((fmt) => <option key={fmt} value={fmt}>{fmt}</option>)}
             </select>
           )}
           <select
-            className="form-select form-select-sm"
-            style={{ width: 'auto' }}
+            className="form-select"
             aria-label="Sort applications"
             value={sortBy}
             onChange={(e) => { setSortBy(e.target.value); setPage(1); }}

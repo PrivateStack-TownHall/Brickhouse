@@ -77,7 +77,7 @@ export default function RepositoriesPage() {
       <SummaryCards items={summary} min={160} />
       <DataView viewKey="repositories" noun="repositories" columns={columns} rows={rows} card={card} initialSort={{ key: 'id', dir: 'asc' }} onRowClick={(r) => navigate(`/repositories/${r.id}`)}
           empty={data.repositories.length === 0 ? <EmptyState icon={GitBranch} title="No repositories registered" action={<Link to="/repositories/new" className="btn btn-primary"><Plus size={16} />Add Repository</Link>} /> : undefined}
-        search={f.search} onSearch={f.setSearch} searchPlaceholder="Search name, ID, topics, language…" filtersActive={f.active} onClearFilters={f.clear}
+        search={f.search} onSearch={f.setSearch} searchPlaceholder="Search repositories…" filtersActive={f.active} onClearFilters={f.clear}
         filters={(
           <>
           <FilterDropdown label="Providers" value={f.filters.provider} onChange={(v) => f.setFilter('provider', v)} options={data.categories.repositoryProviders} format={(x) => x} />

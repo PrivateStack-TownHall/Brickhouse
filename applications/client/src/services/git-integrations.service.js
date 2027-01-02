@@ -24,6 +24,13 @@ function mergeSyncedCommits(commits, incomingCommits, tx, at) {
 }
 
 function mergeSyncedRepository(repo, syncResult, at) {
+  const previousDates = new Map((repo.syncedBranches || [])
+    .filter(branch => branch.sha && branch.lastCommitAt)
+    .map(branch => [branch.sha, branch.lastCommitAt]));
+  const branches = syncResult.branches?.map(branch => {
+    const lastCommitAt = branch.lastCommitAt || previousDates.get(branch.sha);
+    return lastCommitAt ? { ...branch, lastCommitAt } : branch;
+  });
   return {
     ...repo,
     mainBranch: syncResult.metadata?.mainBranch || repo.mainBranch,
@@ -32,7 +39,7 @@ function mergeSyncedRepository(repo, syncResult, at) {
     description: repo.description && repo.description !== 'Kept in registry' ? repo.description : (syncResult.metadata?.description || repo.description),
     topics: syncResult.metadata?.topics?.length ? syncResult.metadata.topics : repo.topics,
     accessStatus: syncResult.metadata?.accessStatus || 'accessible',
-    ...(Array.isArray(syncResult.branches) ? { syncedBranches: syncResult.branches } : {}),
+    ...(branches ? { syncedBranches: branches } : {}),
     ...(Array.isArray(syncResult.prs) ? { syncedPrs: syncResult.prs } : {}),
     syncedAt: at,
     updatedAt: at,
@@ -247,6 +254,9 @@ export async function fetchIntegrationCommits(connection, repositories, token = 
           throw new Error(e.name === 'TimeoutError' ? 'Request timed out. Try syncing again.' : 'Request failed. Check your connection and the provider’s browser (CORS) access.');
         }
         if (!response.ok) {
+          if ([301, 302, 307, 308].includes(response.status)) {
+            throw new Error('The provider redirected this repository. Check for a rename or transfer and update its URL in Brickhouse.');
+          }
           if (isRateLimitResponse(response)) {
             const err = new Error('Rate limit reached (0 remaining). Add a Personal Access Token (PAT) or wait until the quota resets.');
             err.rateLimited = true;
@@ -299,7 +309,10 @@ async function safeGitHubJson(url, headers, { signal, fetchImpl }) {
       redirect: 'error',
       referrerPolicy: 'no-referrer',
     });
-    if (!response.ok) return { ok: false, status: response.status, rateLimited: isRateLimitResponse(response), data: null };
+    if (!response.ok) return {
+      ok: false, status: response.status, rateLimited: isRateLimitResponse(response),
+      resetAt: rateLimitResetIso(response), data: null,
+    };
     const data = await response.json();
     return { ok: true, status: response.status, rateLimited: false, data };
   } catch (e) {
@@ -308,14 +321,30 @@ async function safeGitHubJson(url, headers, { signal, fetchImpl }) {
   }
 }
 
+async function fetchGitHubList(endpoint, headers, options) {
+  const url = new URL(endpoint);
+  const items = [];
+  url.searchParams.set('per_page', String(GIT_SYNC_LIMITS.perPage));
+  for (let page = 1; page <= GIT_SYNC_LIMITS.maxPages; page++) {
+    url.searchParams.set('page', String(page));
+    const result = await safeGitHubJson(url.href, headers, options);
+    if (!result.ok) return result;
+    if (!Array.isArray(result.data)) return { ok: false, data: null };
+    items.push(...result.data);
+    if (result.data.length < GIT_SYNC_LIMITS.perPage) return { ...result, data: items };
+  }
+  // Avoid replacing a previous complete snapshot with a partial page set.
+  return { ok: false, data: null, truncated: true };
+}
+
 async function fetchGitHubExtras(base, path, token, { signal, fetchImpl }) {
   const encodedPath = path.split('/').map(encodeURIComponent).join('/');
   const headers = providerAuthHeaders('github', token);
 
   const [repoRes, branchesRes, prsRes] = await Promise.all([
     safeGitHubJson(`${base}/repos/${encodedPath}`, headers, { signal, fetchImpl }),
-    safeGitHubJson(`${base}/repos/${encodedPath}/branches?per_page=100`, headers, { signal, fetchImpl }),
-    safeGitHubJson(`${base}/repos/${encodedPath}/pulls?state=all&per_page=100`, headers, { signal, fetchImpl }),
+    fetchGitHubList(`${base}/repos/${encodedPath}/branches`, headers, { signal, fetchImpl }),
+    fetchGitHubList(`${base}/repos/${encodedPath}/pulls?state=all`, headers, { signal, fetchImpl }),
   ]);
 
   const inaccessible = !repoRes.rateLimited && (repoRes.status === 404 || repoRes.status === 403);
@@ -343,7 +372,9 @@ async function fetchGitHubExtras(base, path, token, { signal, fetchImpl }) {
     }))
     : null;
 
-  return { metadata, branches, prs, inaccessible };
+  const limited = [repoRes, branchesRes, prsRes].find(result => result.rateLimited);
+  const incomplete = [repoRes, branchesRes, prsRes].some(result => !result.ok);
+  return { metadata, branches, prs, inaccessible, limited, incomplete };
 }
 
 /** Full GitHub sync: commits + repository metadata + branches + pull requests. */
@@ -358,7 +389,10 @@ export async function fetchIntegrationFullSync(connection, repositories, token =
   const extrasByRepo = new Map();
   const inaccessibleIds = [];
 
+  let rateLimited = commitSync.rateLimited;
+  let rateLimitReset = commitSync.rateLimitReset;
   for (const success of commitSync.successes) {
+    if (rateLimited) break;
     signal?.throwIfAborted();
     const repo = byId.get(success.repositoryId);
     const path = repo ? repositoryPath(repo, connection) : null;
@@ -366,6 +400,19 @@ export async function fetchIntegrationFullSync(connection, repositories, token =
       const extras = await fetchGitHubExtras(base, path, token, { signal, fetchImpl: activeFetch });
       extrasByRepo.set(success.repositoryId, extras);
       if (extras.inaccessible) inaccessibleIds.push(success.repositoryId);
+      if (extras.limited) {
+        rateLimited = true;
+        rateLimitReset = extras.limited.resetAt;
+        commitSync.failures.push({
+          repositoryId: repo.id, name: repo.name, rateLimited: true,
+          message: 'GitHub rate limit reached while fetching repository details. Commits were retained.',
+        });
+      } else if (extras.incomplete) {
+        commitSync.failures.push({
+          repositoryId: repo.id, name: repo.name, rateLimited: false,
+          message: 'Some repository details could not be loaded. Existing snapshots were retained.',
+        });
+      }
     }
   }
 
@@ -389,8 +436,8 @@ export async function fetchIntegrationFullSync(connection, repositories, token =
     successes,
     failures: commitSync.failures,
     inaccessibleIds,
-    rateLimited: commitSync.rateLimited,
-    rateLimitReset: commitSync.rateLimitReset,
+    rateLimited,
+    rateLimitReset,
     skippedCount: commitSync.skippedCount,
   };
 }
@@ -452,7 +499,8 @@ export function applyIntegrationSync(ds, connection, sync) {
 
   const connections = integrationConnections(ds.settings.integrations).map((c) => c.id === connection.id ? { ...c, lastSyncedAt: at, lastRepositoryCount: successes.length } : c);
   tx.set('settings', { ...ds.settings, integrations: { ...ds.settings.integrations, connections } });
-  logActivity(tx, { category: 'system', action: 'Git commits synchronized', resourceType: 'Settings', resourceId: connection.id, description: `${connection.name}: ${added} new commits, ${totalBranches} branches, ${totalPrs} PRs from ${successes.length} repositories; ${sync.failures.length} failed; ${successes.filter((s) => s.truncated).length} reached the 500-commit limit.` });
+  const failedNames = sync.failures.map(f => f.name || f.repositoryId).join(', ');
+  logActivity(tx, { category: 'system', action: 'Git commits synchronized', resourceType: 'Settings', resourceId: connection.id, description: `${connection.name}: ${added} new commits, ${totalBranches} branches, ${totalPrs} PRs from ${successes.length} repositories; ${sync.failures.length} failed${failedNames ? ' (' + failedNames + ')' : ''}; ${successes.filter((s) => s.truncated).length} reached the 500-commit limit.` });
   return { dataset: tx.data, result: { added, repositories: successes.length, branches: totalBranches, prs: totalPrs } };
 }
 

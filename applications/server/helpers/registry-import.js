@@ -24,7 +24,7 @@ export async function ensureSchema(db, transaction, verifyOnly = false) {
     await db.query(schemaSQL(), { transaction });
   }
   const [counts] = await db.query(`SELECT
-    (SELECT count(*) FROM information_schema.tables WHERE table_schema='brickhouse') AS tables,
+    (SELECT count(*) FROM information_schema.tables WHERE table_schema='brickhouse' AND table_name <> 'notifications') AS tables,
     (SELECT count(*) FROM pg_constraint WHERE connamespace='brickhouse'::regnamespace AND contype='f' AND convalidated) AS foreign_keys`,
     { transaction, type: QueryTypes.SELECT });
   if (+counts.tables !== 28 || +counts.foreign_keys !== 35) throw Error('Schema mismatch');

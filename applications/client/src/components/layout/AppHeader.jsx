@@ -2,8 +2,9 @@ import { useCallback, useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
-  Bell, Menu, CheckCheck, Compass, ExternalLink, Activity, Settings, X,
+  Bell, Menu, CheckCheck, ArrowUpRight, Activity, Settings, X,
 } from 'lucide-react';
+import lighthouseLogo from '../../assets/logos/applications/logo-lighthouse.png';
 import Breadcrumb from './Breadcrumb';
 import GlobalSearch from './GlobalSearch';
 import { useRegistry } from '../../hooks/useRegistry';
@@ -136,12 +137,13 @@ export default function AppHeader({ onMenu }) {
           href={lighthouseUrl}
           target="_blank"
           rel="noopener noreferrer"
-          className="btn btn-primary d-inline-flex align-items-center gap-2 bh-lighthouse-btn"
+          className="bh-lighthouse-btn"
+          aria-label="Open Lighthouse in a new tab"
           title="Open Lighthouse"
         >
-          <Compass size={17} />
+          <img src={lighthouseLogo} alt="" width="30" height="30" />
           <span>Lighthouse</span>
-          <ExternalLink size={13} className="opacity-75" />
+          <ArrowUpRight size={16} aria-hidden="true" />
         </a>
       </div>
     </header>

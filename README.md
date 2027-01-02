@@ -12,7 +12,7 @@ npm ci
 npm start
 ```
 
-The API listens on 127.0.0.1 port 5078 and uses Neon. To use the local fallback, stop the API and run `npm run start:local`. Reload the client after switching databases. Start the client in a second terminal from the repository root.
+The API listens on 127.0.0.1 port 5078 for either database. To switch from Neon to PostgreSQL on localhost:1000, stop the API and run `npm run start:local` in the server directory. To return to Neon, stop it and run `npm start`. Reload the browser after switching. Start the client in a second terminal from the repository root.
 
 ```bash
 cd applications/client
@@ -20,7 +20,7 @@ npm ci
 npm run dev
 ```
 
-Open [Brickhouse](http://localhost:5173/) or go directly to [an application](http://localhost:5173/#/applications/APP-001). Vite prints the actual address if port 5173 is occupied. Run npm commands from `applications/client/`.
+Open [Brickhouse](http://localhost:5077/) or go directly to [an application](http://localhost:5077/#/applications/APP-001). Vite requires port 5077 for both profiles. Run npm commands from `applications/client/`.
 
 ## API documentation
 
@@ -41,6 +41,7 @@ The client uses React 19, React Router, Vite, Bootstrap and Recharts. Hash routi
 - `applications/client/` contains the React app, static assets and logo checks.
 - `applications/server/` contains the Express API, Sequelize PostgreSQL models, CLI migrations and seeders, JSON source files and integration tests.
 - `documentations/` contains the [architecture and page guide](documentations/architecture.md) and [database and workbook guide](documentations/database.md).
+- For day-to-day operations, see [Git sync and Progress & Review](documentations/git-sync.md), [Notifications](documentations/notifications.md) and [Backup and local fallback](documentations/backup-and-fallback.md).
 
 ## Data
 
@@ -50,7 +51,7 @@ Use **Data Management** to export a backup before replacing the registry. In Vit
 
 ## Dashboard data
 
-Overview and Progress & Review use the saved commit history. GitHub sync can also capture branches and pull requests. The dashboard can generate illustrative values for missing branch, pull request and author data. See [Git snapshots](documentations/database.md#git-snapshots) for details.
+Overview and Progress & Review use the saved Git history. GitHub sync also captures branches and pull requests. **Refresh data** reads the active database and **Sync now** contacts the configured providers. See [Git sync and Progress & Review](documentations/git-sync.md) for period filters, missing dates and partial results.
 
 Deployment and infrastructure status comes from the registry.
 
@@ -70,7 +71,7 @@ Public repositories can sync without a token. Private repositories require a tok
 [GitHub Contents (read)](https://docs.github.com/en/rest/commits/commits),
 [GitLab read_api](https://docs.gitlab.com/api/rest/authentication/), or
 [Bitbucket repository read access](https://developer.atlassian.com/cloud/bitbucket/rest/api-group-commits/).
-Choose **Sync commits** on the integration card. Tokens entered in the UI stay in memory until you leave the page or reload. The sync reads up to **500 recent primary-branch commits per matching repository**. Repeated syncs update matching SHAs and report individual failures. Existing commits remain available when a request fails or an integration is removed.
+Choose **Sync GitHub data** or **Sync commits** on the integration card. The sync reads up to **500 recent primary-branch commits per matching repository**. Repeated syncs update matching SHAs and report individual failures. Existing commits remain available when a request fails or an integration is removed.
 
 ## Checks
 

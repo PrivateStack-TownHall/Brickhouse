@@ -110,6 +110,28 @@ test('Bitbucket sync parses commits and rejects pagination that would send a tok
   assert.match(unsafe.failures[0].message, /unsafe pagination/);
 });
 
+test('a moved GitHub repository is identified without following a redirect or losing history', async () => {
+  const moved = { ...repo, id: 'REPO-002', name: 'old-name', url: 'https://github.com/team/old-name' };
+  const ds = dataset();
+  ds.repositories.push(moved);
+  const old = { id: 'GC-099', repositoryId: moved.id, sha, message: 'Keep', committedAt: '2026-01-01T00:00:00Z' };
+  ds.commits = [old];
+  const result = await service.fetchIntegrationCommits(connection, ds.repositories, '', {
+    fetchImpl: async url => url.includes('/old-name/') ? response({}, 301) : response([item()]),
+  });
+  assert.equal(result.failures.length, 1);
+  assert.match(result.failures[0].message, /rename or transfer/);
+  const saved = service.applyIntegrationSync(ds, connection, result).dataset;
+  assert.match(saved.activities.at(-1).description, /old-name/);
+  assert.deepEqual(saved.commits.find(c => c.repositoryId === moved.id), old);
+  const renamed = { ...moved, name: 'new-name', url: 'https://github.com/team/new-name' };
+  saved.repositories = saved.repositories.map(r => r.id === moved.id ? renamed : r);
+  const retry = await service.fetchIntegrationCommits(connection, [renamed], '', { fetchImpl: async () => response([item()]) });
+  const updated = service.applyIntegrationSync(saved, connection, retry);
+  assert.equal(updated.result.added, 0);
+  assert.match(updated.dataset.commits.find(c => c.id === old.id).url, /new-name\/commit/);
+});
+
 test('authentication failures, partial failures, invalid data and cancellation preserve existing records', async () => {
   const other = { ...repo, id: 'REPO-002', name: 'other', url: 'https://github.com/team/other' };
   const sync = await service.fetchIntegrationCommits(connection, [repo, other], '', { fetchImpl: async (url) => url.includes('/other/') ? response({}, 401) : response([item()]) });
@@ -223,6 +245,74 @@ test('fetchIntegrationFullSync and syncSingleGitHubRepo fetch commits, branches,
   assert.equal(appliedSingle.result.prs, 2);
 });
 
+test('Branch dates outside recorded history survive sync only for the same SHA', async () => {
+  const head = 'b'.repeat(40);
+  const lastCommitAt = '2026-08-26T21:03:00.000Z';
+  const ds = dataset();
+  ds.repositories[0].syncedBranches = [{ name: 'feature', sha: head, lastCommitAt }];
+  const sync = async (source, branchSha) => {
+    const result = await service.fetchIntegrationFullSync(connection, [repo], 'tok', {
+      fetchImpl: async url => {
+        if (url.includes('/commits')) return response([item()]);
+        if (url.includes('/branches')) return response([{ name: 'feature', commit: { sha: branchSha } }]);
+        return response(url.includes('/pulls') ? [] : { default_branch: 'main' });
+      },
+    });
+    return service.applyIntegrationSync(source, connection, result).dataset;
+  };
+  const same = await sync(ds, head);
+  assert.equal(buildRecordedGit(same).repos[0].branches[0].lastCommitAt, lastCommitAt);
+  const moved = await sync(same, 'c'.repeat(40));
+  assert.equal(buildRecordedGit(moved).repos[0].branches[0].lastCommitAt, null);
+  const recorded = await sync(same, sha);
+  assert.equal(buildRecordedGit(recorded).repos[0].branches[0].lastCommitAt, recorded.commits[0].committedAt);
+});
+
+test('GitHub sync collects additional PR and branch pages without replacing snapshots on partial failure', async () => {
+  const fetchImpl = async url => {
+    if (url.includes('/commits')) return response([item()]);
+    const page = Number(new URL(url).searchParams.get('page'));
+    if (url.includes('/pulls')) return response(Array.from({ length: page === 1 ? 100 : 41 },
+      (_, i) => ({ number: (page - 1) * 100 + i + 1, state: 'open' })));
+    if (url.includes('/branches')) return response(Array.from({ length: page === 1 ? 100 : 1 },
+      (_, i) => ({ name: `branch-${page}-${i}` })));
+    return response({ default_branch: 'main' });
+  };
+  const full = await service.fetchIntegrationFullSync(connection, [repo], 'tok', { fetchImpl });
+  assert.equal(full.successes[0].prs.length, 141);
+  assert.equal(full.successes[0].branches.length, 101);
+  const partial = await service.fetchIntegrationFullSync(connection, [repo], 'tok', {
+    fetchImpl: url => url.includes('/pulls') && url.includes('page=2') ? response({}, 503) : fetchImpl(url),
+  });
+  assert.equal(partial.failures.length, 1);
+  assert.equal(partial.successes[0].prs, null);
+  const saved = service.applyIntegrationSync(dataset(), connection, full).dataset;
+  const updated = service.applyIntegrationSync(saved, connection, partial).dataset;
+  assert.deepEqual(updated.repositories[0].syncedPrs, saved.repositories[0].syncedPrs);
+});
+
+test('GitHub rate limit during branch lookup preserves commits and stops further detail requests', async () => {
+  const other = { ...repo, id: 'REPO-002', name: 'other', url: 'https://github.com/team/other' };
+  const calls = [];
+  const sync = await service.fetchIntegrationFullSync(connection, [repo, other], 'tok', {
+    fetchImpl: async url => {
+      calls.push(url);
+      if (url.includes('/commits')) return response([item()]);
+      if (url.includes('/branches')) return {
+        ok: false, status: 429, headers: new Map([['x-ratelimit-reset', '1795680000']]),
+      };
+      return response(url.includes('/pulls') ? [] : { default_branch: 'main' });
+    },
+  });
+  assert.equal(sync.successes.length, 2);
+  assert.equal(sync.successes[0].commits.length, 1);
+  assert.equal(sync.rateLimited, true);
+  assert.ok(sync.rateLimitReset);
+  assert.equal(sync.failures.length, 1);
+  assert.deepEqual(sync.inaccessibleIds, []);
+  assert.equal(calls.filter(url => url.includes('/other')).length, 1);
+});
+
 test('rate-limit exhaustion stops remaining requests early, avoids marking repos inaccessible, and flags testGitConnection', async () => {
   const other = { ...repo, id: 'REPO-002', name: 'other', url: 'https://github.com/team/other' };
   const third = { ...repo, id: 'REPO-003', name: 'third', url: 'https://github.com/team/third' };
@@ -312,6 +402,7 @@ test('Git service resolves .env.local tokens, masks env-status, and enforces SSR
     const git = new GitService(async () => ({}), {
       rootDir,
       fetchImpl: async (_url, opts) => {
+        assert.equal(opts.redirect, 'manual');
         forwardedAuth = opts.headers.Authorization;
         return { ok: true, status: 200, headers: new Map([['x-ratelimit-remaining', '4995']]), json: async () => ({ login: 'proxy-user' }) };
       },

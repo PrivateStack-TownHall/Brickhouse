@@ -25,8 +25,8 @@ const proxy = {
 export default defineConfig(({ mode }) => ({
   envDir: fileURLToPath(new URL('./', import.meta.url)),
   base: './',
-  server: { proxy },
-  preview: { proxy },
+  server: { port: 5077, strictPort: true, proxy },
+  preview: { port: 5077, strictPort: true, proxy },
   plugins: mode === 'single' ? [react(), viteSingleFile()] : [react()],
   build: mode === 'single'
     ? { outDir: 'dist-single', assetsInlineLimit: 100000000, chunkSizeWarningLimit: 2000 }

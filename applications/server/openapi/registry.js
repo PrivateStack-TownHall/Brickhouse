@@ -18,7 +18,10 @@ const details = {
     ...fields('code organization url mainBranch language description'),
     visibility: { ...text, enum: VISIBILITIES }, accessStatus: { ...text, enum: ACCESS_STATUSES },
     topics: stringList, syncedAt: timestamp,
-    syncedBranches: { type: 'array', items: { type: 'object', properties: { ...fields('name kind'), sha: { ...text, nullable: true } } } },
+    syncedBranches: { type: 'array', items: { type: 'object', properties: {
+      ...fields('name kind'), sha: { ...text, nullable: true },
+      lastCommitAt: { ...timestamp, description: 'Commit date for the current branch head when recorded separately.' },
+    } } },
     syncedPrs: { type: 'array', items: { type: 'object', properties: {
       ...fields('title status url'), number: { type: 'integer' }, author: { ...text, nullable: true }, createdAt: timestamp,
     } } },

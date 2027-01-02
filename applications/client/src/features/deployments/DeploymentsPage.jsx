@@ -74,7 +74,7 @@ export default function DeploymentsPage() {
       <DetailTabs tabs={tabs} active={env} onChange={setEnv} />
       <DataView viewKey="deployments" noun="deployments" columns={columns} rows={rows} card={card} initialSort={{ key: 'id', dir: 'asc' }} onRowClick={(d) => navigate(`/deployments/${d.id}`)}
           empty={data.deployments.length === 0 ? <EmptyState icon={Rocket} title="No deployments recorded" action={<Link to="/deployments/new" className="btn btn-primary"><Plus size={16} />Add Deployment</Link>} /> : undefined}
-        search={f.search} onSearch={f.setSearch} searchPlaceholder="Search name, ID, branch, version…" filtersActive={f.active} onClearFilters={f.clear}
+        search={f.search} onSearch={f.setSearch} searchPlaceholder="Search deployments…" filtersActive={f.active} onClearFilters={f.clear}
         filters={(
           <>
           <FilterDropdown label="Statuses" value={f.filters.status} onChange={(v) => f.setFilter('status', v)} options={DEPLOYMENT_STATUSES} />

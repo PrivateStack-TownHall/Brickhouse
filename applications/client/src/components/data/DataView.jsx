@@ -24,9 +24,13 @@ export default function DataView({
     <>
       {view === 'grid' && sortable.length > 0 && (
         <div className="d-flex align-items-center gap-1">
-          <select className="form-select" style={{ minWidth: 0, width: 'auto' }} aria-label="Sort by" value={sp.sort?.key || ''} onChange={(e) => sp.setSort(e.target.value ? { key: e.target.value, dir: sp.sort?.dir || 'asc' } : null)}>
+          <select className="form-select" aria-label="Sort by" value={sp.sort?.key || ''} onChange={(e) => sp.setSort(e.target.value ? { key: e.target.value, dir: sp.sort?.dir || 'asc' } : null)}>
             <option value="">Sort: default</option>
-            {sortable.map((c) => <option key={c.key} value={c.key}>Sort: {c.label}</option>)}
+            {sortable.map((c) => (
+              <option key={c.key} value={c.key}>
+                Sort: {c.sortLabel || (c.key === 'id' ? 'ID' : c.key === 'name' ? 'Name' : c.label)}
+              </option>
+            ))}
           </select>
           <button type="button" className="btn btn-ghost btn-icon" aria-label="Toggle sort direction" title="Toggle sort direction" disabled={!sp.sort}
             onClick={() => sp.setSort((s) => (s ? { ...s, dir: s.dir === 'asc' ? 'desc' : 'asc' } : s))}>
@@ -38,7 +42,7 @@ export default function DataView({
     </>
   );
   return (
-    <div className="bh-card">
+    <div className="bh-card bh-catalog">
       <FilterBar search={search} onSearch={onSearch} placeholder={searchPlaceholder} active={filtersActive} onClear={onClearFilters} right={toolbarRight}>
         {filters}
       </FilterBar>

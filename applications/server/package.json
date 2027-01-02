@@ -7,6 +7,7 @@
     "migrate": "node scripts/migrate.js",
     "verify": "node scripts/migrate.js --verify",
     "start:local": "node api.js --local",
+    "notifications:copy": "node scripts/copy-notifications.js",
     "migrate:local": "node scripts/migrate.js --local",
     "verify:local": "node scripts/migrate.js --verify --local",
     "check": "node scripts/check.js",

@@ -319,8 +319,7 @@ function HistoryPanel({ title, subtitle, activities, empty }) {
           <span>From</span>
           <input
             type="date"
-            className="form-control form-control-sm"
-            style={{ width: 'auto', minHeight: 32 }}
+            className="form-control"
             value={fromDate}
             onChange={(e) => { setFromDate(e.target.value); setPage(1); }}
           />
@@ -329,8 +328,7 @@ function HistoryPanel({ title, subtitle, activities, empty }) {
           <span>To</span>
           <input
             type="date"
-            className="form-control form-control-sm"
-            style={{ width: 'auto', minHeight: 32 }}
+            className="form-control"
             value={toDate}
             onChange={(e) => { setToDate(e.target.value); setPage(1); }}
           />

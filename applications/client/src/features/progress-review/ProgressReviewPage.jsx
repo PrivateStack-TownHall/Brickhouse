@@ -1,7 +1,7 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router';
 import {
-  Code2, GitBranch, GitPullRequest, GitMerge, Clock3, Users, FlaskConical, BarChart3, FolderGit2, User, ListTree, Info,
+  Code2, GitBranch, GitPullRequest, GitMerge, Clock3, Users, BarChart3, FolderGit2, User, ListTree, Info,
   Layers, Github, PieChart, Target, Trophy, GitCommitHorizontal, CalendarDays, AppWindow, RefreshCw,
 } from 'lucide-react';
 import PageHeader from '../../components/common/PageHeader';
@@ -31,7 +31,7 @@ import { useRegistry } from '../../hooks/useRegistry';
 import { useFormat } from '../../hooks/useFormat';
 import { useToast } from '../../hooks/useToast';
 import { useNotifications } from '../../hooks/useNotifications';
-import { PERIODS, buildGitData, summarizeGit, byApplication, bucketKey } from '../../services/git-analytics.service';
+import { PERIODS, buildRecordedGit, summarizeGit, byApplication, bucketKey } from '../../services/git-analytics.service';
 import {
   integrationConnections,
   matchingRepositories,
@@ -56,48 +56,77 @@ const SECTIONS = [
 ];
 
 export default function ProgressReviewPage() {
-  const { data, run } = useRegistry();
+  const { data, run, health, refreshRegistry, getData } = useRegistry();
   const fmt = useFormat();
   const toast = useToast();
   const { notify } = useNotifications();
   const [section, setSection] = useState('overview');
-  const [periodKey, setPeriodKey] = useState('30d');
+  const [periodKey, setPeriodKey] = useState('all');
   const period = PERIODS.find((p) => p.key === periodKey);
-  const [grouping, setGrouping] = useState('day');
+  const [grouping, setGrouping] = useState('month');
   const [appId, setAppId] = useState('');
+  const [repositoryId, setRepositoryId] = useState('');
   const [prSearch, setPrSearch] = useState('');
   const [branchSearch, setBranchSearch] = useState('');
+  const [repoSearch, setRepoSearch] = useState('');
+  const [syncIssues, setSyncIssues] = useState([]);
   const [syncing, setSyncing] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
+  const [refreshError, setRefreshError] = useState('');
   const syncController = useRef(null);
+  const refreshPending = useRef(false);
 
   useEffect(() => () => syncController.current?.abort(), []);
 
+  const refresh = useCallback(async () => {
+    if (!health.storageMode || refreshPending.current || syncController.current) return;
+    refreshPending.current = true;
+    setRefreshing(true);
+    try {
+      await refreshRegistry();
+      setRefreshError('');
+    } catch (error) {
+      setRefreshError(error.message);
+    } finally {
+      refreshPending.current = false;
+      setRefreshing(false);
+    }
+  }, [health.storageMode, refreshRegistry]);
+
+  useEffect(() => {
+    refresh();
+    window.addEventListener('focus', refresh);
+    return () => window.removeEventListener('focus', refresh);
+  }, [refresh]);
+
   const handleSyncAll = async () => {
     if (syncController.current) return;
-    const allConnections = integrationConnections(data.settings.integrations);
-    const activeConnections = allConnections.filter((c) => matchingRepositories(data.repositories, c).length > 0);
-    if (!activeConnections.length) {
-      toast('No integrations match registered repositories. Configure one in Settings → Integrations.', 'error');
-      return;
-    }
 
     const request = new AbortController();
     syncController.current = request;
     setSyncing(true);
+    setSyncIssues([]);
 
     try {
+      await refreshRegistry();
+      setRefreshError('');
+      request.signal.throwIfAborted();
+      const current = getData();
+      const activeConnections = integrationConnections(current.settings.integrations)
+        .filter(c => matchingRepositories(current.repositories, c).length > 0);
+      if (!activeConnections.length) throw Error('No integrations match registered repositories. Check Settings → Integrations.');
       const envStatus = await fetchServerTokenStatus(activeConnections);
       let totalRepos = 0;
       let totalAdded = 0;
       let totalBranches = 0;
       let totalPrs = 0;
-      let totalFailures = 0;
+      const issues = [];
       let rateLimited = false;
 
       for (const conn of activeConnections) {
         request.signal.throwIfAborted();
         const useServerToken = Boolean(envStatus.statuses?.[conn.id]?.configured);
-        const result = await fetchIntegrationFullSync(conn, data.repositories, '', { signal: request.signal, useServerToken });
+        const result = await fetchIntegrationFullSync(conn, current.repositories, '', { signal: request.signal, useServerToken });
         request.signal.throwIfAborted();
         if (result.successes.length) {
           const saved = run(applyIntegrationSync, conn, result);
@@ -106,30 +135,36 @@ export default function ProgressReviewPage() {
           totalBranches += saved.branches || 0;
           totalPrs += saved.prs || 0;
         }
-        totalFailures += result.failures.length;
+        issues.push(...result.failures);
         if (result.rateLimited) {
           rateLimited = true;
           break;
         }
       }
 
+      // Wait for queued database writes and surface conflicts before reporting success.
+      await refreshRegistry();
+      request.signal.throwIfAborted();
+      setSyncIssues(issues);
+      const totalFailures = issues.length;
       const failedAll = totalRepos === 0 && totalFailures > 0;
       const msg = rateLimited
-        ? `Synced ${totalRepos} repositories (${totalAdded} new commits). GitHub rate limit reached — check .env PAT.`
+        ? `Synced ${totalRepos} repositories (${totalAdded} new commits). GitHub rate limit reached. Retry after the quota resets.`
         : failedAll
           ? `Sync failed for all ${totalFailures} repositories.`
-          : `Synced ${totalRepos} repositories · ${totalAdded} new commits · ${totalBranches} branches · ${totalPrs} PRs${totalFailures ? ` (${totalFailures} failed)` : ''}.`;
+          : `Synced ${totalRepos} repositories · ${totalAdded} new commits · ${totalBranches} branches · ${totalPrs} PRs${totalFailures ? ` · ${totalFailures} with errors` : ''}.`;
 
       toast(msg, totalFailures ? 'error' : 'success', { skipNotification: true });
       notify({
         kind: 'sync',
         tone: failedAll ? 'danger' : totalFailures ? 'warning' : 'success',
-        title: failedAll ? 'Git sync failed' : 'Git sync completed',
-        message: msg,
+        title: failedAll ? 'Git sync failed' : totalFailures ? 'Git sync partially completed' : 'Git sync completed',
+        message: totalFailures ? `${msg} Check ${issues.slice(0, 3).map(f => f.name).join(', ')}.` : msg,
         to: '/progress',
       });
     } catch (e) {
       if (!request.signal.aborted) {
+        setRefreshError(e.message);
         toast(e.message, 'error', { skipNotification: true });
         notify({ kind: 'sync', tone: 'danger', title: 'Git sync failed', message: e.message, to: '/progress' });
       }
@@ -139,22 +174,38 @@ export default function ProgressReviewPage() {
     }
   };
 
-  const git = useMemo(() => buildGitData(data), [data]);
+  const git = useMemo(() => buildRecordedGit(data), [data]);
   const source = git.source;
   const caps = source.caps;
   const badge = <GitSourceBadge source={source} />;
   const na = (cap, v) => (cap ? v : '—');
-  const repoIds = useMemo(() => (appId ? new Set(data.repositories.filter((r) => applicationsOfRepo(data, r.id).some((a) => a.record.id === appId)).map((r) => r.id)) : null), [data, appId]);
+  const availableRepos = useMemo(() => data.repositories
+    .filter(r => !appId || applicationsOfRepo(data, r.id).some(a => a.record.id === appId))
+    .sort((a, b) => a.name.localeCompare(b.name)), [data, appId]);
+  const selectedRepo = availableRepos.find(r => r.id === repositoryId);
+  const repoIds = useMemo(() => new Set(selectedRepo ? [selectedRepo.id] : availableRepos.map(r => r.id)), [availableRepos, selectedRepo]);
+  const clearSearch = () => {
+    setPrSearch('');
+    setBranchSearch('');
+    setRepoSearch('');
+  };
+  const lastSync = data.repositories.reduce((latest, repo) => {
+    if (repoIds && !repoIds.has(repo.id)) return latest;
+    return repo.syncedAt > latest ? repo.syncedAt : latest;
+  }, '');
   const s = useMemo(() => summarizeGit(git, { days: period.days, grouping, repositoryIds: repoIds }), [git, period.days, grouping, repoIds]);
+  const query = repoSearch.trim().toLowerCase();
+  const repoRows = s.byRepo.filter(({ repository }) => !query ||
+    [repository.name, repository.id, repository.url].some(value => value?.toLowerCase().includes(query)));
   // previous window of the same length (for "vs. last N days"); not available for 1 year
-  const prev = useMemo(() => (period.days * 2 <= 365 ? summarizeGit(git, { days: period.days * 2, grouping: 'month', repositoryIds: repoIds }) : null), [git, period.days, repoIds]);
+  const prev = useMemo(() => (period.days && period.days * 2 <= 365 ? summarizeGit(git, { days: period.days * 2, grouping: 'month', repositoryIds: repoIds }) : null), [git, period.days, repoIds]);
   const prevCommits = prev ? prev.totals.commits - s.totals.commits : null;
   const prevByRepo = useMemo(() => new Map((prev?.byRepo || []).map((r) => [r.repository.id, r.commits])), [prev]);
   const yearHeat = useMemo(() => summarizeGit(git, { days: 365, grouping: 'month', repositoryIds: repoIds }).heat, [git, repoIds]);
   const projects = useMemo(() => byApplication(s).filter((p) => !appId || p.application.id === appId), [s, appId]);
   const activeProjects = projects.filter((p) => p.commits > 0);
 
-  const periodDates = git.days.slice(-period.days);
+  const periodDates = period.days ? git.days.slice(-period.days) : git.days;
   const label = (d) => (grouping === 'month' ? `${shortMonth(d)} ${String(new Date(d).getFullYear()).slice(2)}` : `${shortMonth(d)} ${new Date(d).getDate()}`);
   const tip = (d) => (grouping === 'month' ? `${shortMonth(d)} ${new Date(d).getFullYear()}` : grouping === 'week' ? `week of ${fmt.date(d)}` : fmt.date(d));
   const bucketize = (daily) => {
@@ -167,13 +218,17 @@ export default function ProgressReviewPage() {
   const share = (n) => (s.totals.commits ? (n / s.totals.commits) * 100 : 0);
 
   const top = activeProjects.slice(0, 5);
+  const projectTotal = activeProjects.reduce((sum, p) => sum + p.commits, 0);
   const othersTotal = activeProjects.slice(5).reduce((a, p) => a + p.commits, 0);
   const distribution = [...top.map((p, i) => ({ label: p.application.name, value: p.commits, color: seriesColor(i) })), ...(othersTotal ? [{ label: 'Others', value: othersTotal, color: 'var(--bh-gray-300)' }] : [])];
   const trend = top.map((p, i) => ({ name: p.application.name, color: seriesColor(i), values: bucketize(p.series) }));
   const prDonut = ['open', 'merged', 'closed'].map((k) => ({ label: titleCase(k), value: s.totals[`${k}Prs`], color: PR_STATUS_COLORS[k] }));
   const branchDonut = BRANCH_KINDS.map((k, i) => ({ label: titleCase(k), value: s.branchKinds[k] || 0, color: seriesColor(i) })).filter((d) => d.value > 0);
   const allPrs = s.byRepo.flatMap((r) => r.prList.map((p) => ({ ...p, repository: r.repository, key: `${r.repository.id}#${p.number}`, createdAt: p.createdAt ? new Date(p.createdAt) : s.dayIndexToDate(p.idx) })));
-  const allBranches = s.byRepo.flatMap((r) => r.branchList.map((b) => ({ ...b, repository: r.repository, key: `${r.repository.id}:${b.name}`, lastCommitAt: s.dayIndexToDate(b.lastIdx) })));
+  const allBranches = s.byRepo.flatMap((r) => r.branchList.map((b) => ({
+    ...b, repository: r.repository, key: `${r.repository.id}:${b.name}`,
+    lastCommitAt: b.lastCommitAt,
+  })));
   const filteredPrs = useMemo(() => {
     const q = prSearch.trim().toLowerCase();
     if (!q) return allPrs;
@@ -204,13 +259,13 @@ export default function ProgressReviewPage() {
   const prMergeRate = s.totals.prs ? Math.round((s.totals.mergedPrs / s.totals.prs) * 100) : 0;
   const branchPrimaryCount = (s.branchKinds.main || 0) + (s.branchKinds.release || 0);
   const branchDevCount = Math.max(0, s.totals.branches - branchPrimaryCount);
-  const commitRows = git.commits.filter((c) => (!repoIds || repoIds.has(c.repositoryId)) && new Date(c.committedAt) >= periodDates[0]);
-  const notRecorded = (what) => <EmptyState icon={Info} title={`${what} not recorded`} message="The recorded Git snapshot contains commits only. This fills in once a Git provider is connected." />;
+  const commitRows = git.commits.filter((c) => (!repoIds || repoIds.has(c.repositoryId)) && (!period.days || new Date(c.committedAt) >= periodDates[0]));
+  const notRecorded = (what) => <EmptyState icon={Info} title={`${what} not recorded`} message="Check your integration and run Sync now to load Git data." />;
 
   const metrics = [
     { label: 'Total Commits', value: s.totals.commits, icon: Code2, tone: 'orange', trend: <Trend delta={commitTrend} percent label={vsLabel || 'selected period'} /> },
-    { label: 'Total Branches', value: na(caps.branches, s.totals.branches), icon: GitBranch, tone: 'info', hint: caps.branches ? 'with commits in period' : 'not recorded' },
-    { label: 'Total Pull Requests', value: na(caps.prs, s.totals.prs), icon: GitPullRequest, tone: 'danger', hint: caps.prs ? 'opened in period' : 'not recorded' },
+    { label: 'Total Branches', value: na(caps.branches, s.totals.branches), icon: GitBranch, tone: 'info', hint: caps.branches ? 'all current branches' : 'not recorded' },
+    { label: 'Total Pull Requests', value: na(caps.prs, s.totals.prs), icon: GitPullRequest, tone: 'danger', hint: caps.prs ? (period.days ? 'opened in period' : 'all recorded') : 'not recorded' },
     { label: 'Merged PRs', value: na(caps.prs, s.totals.mergedPrs), icon: GitMerge, tone: 'success', hint: caps.prs ? `${s.totals.prs ? ((s.totals.mergedPrs / s.totals.prs) * 100).toFixed(1) : 0}% of total` : 'not recorded' },
     { label: 'Open PRs', value: na(caps.prs, s.totals.openPrs), icon: Clock3, tone: 'warning', hint: caps.prs ? `${s.totals.prs ? ((s.totals.openPrs / s.totals.prs) * 100).toFixed(1) : 0}% of total` : 'not recorded' },
     { label: 'Active Contributors', value: na(caps.contributors, s.totals.contributors), icon: Users, tone: 'info', hint: caps.contributors ? 'committed in period' : 'not recorded' },
@@ -223,7 +278,7 @@ export default function ProgressReviewPage() {
         {p.application.id === '—' ? 'Unassigned' : <EntityLink entity="applications" record={p.application} className="bh-nowrap" />}</div>
     ) },
     { key: 'repository', label: 'Repository', sortable: false, render: (p) => (
-      <div className="d-flex flex-column gap-1 min-w-0" style={{ maxWidth: 165 }}>{p.repositories.slice(0, 2).map((r) => <span key={r.id} className="d-inline-flex align-items-center gap-1 small text-truncate"><Github size={12} className="flex-shrink-0" /><span className="text-truncate">{r.name}</span></span>)}</div>
+      <div className="d-flex flex-column gap-1 min-w-0" style={{ maxWidth: 165 }}>{p.repositories.map((r) => <span key={r.id} className="d-inline-flex align-items-center gap-1 small text-truncate"><Github size={12} className="flex-shrink-0" /><span className="text-truncate">{r.name}</span></span>)}</div>
     ) },
     { key: 'commits', label: 'Commits', sub: `(${period.label})`, align: 'right', render: (p) => {
       const prevN = p.repositories.reduce((a, r) => a + ((prevByRepo.get(r.id) || 0) - (s.byRepo.find((x) => x.repository.id === r.id)?.commits || 0)), 0);
@@ -244,6 +299,7 @@ export default function ProgressReviewPage() {
     { key: 'prs', label: 'Total PR', align: 'right', render: (r) => r.prs },
     { key: 'share', label: 'Share', sortValue: (r) => r.commits, render: (r) => <div style={{ minWidth: 80 }}><ProgressBar value={share(r.commits)} label="Share of commits" /></div> },
     { key: 'lastCommitAt', label: 'Last Commit', render: (r) => fmt.date(r.lastCommitAt) },
+    { key: 'syncedAt', label: 'Last Git sync', sortValue: (r) => r.repository.syncedAt || '', render: (r) => r.repository.syncedAt ? fmt.dateTime(r.repository.syncedAt) : 'Never' },
   ];
 
   // Columns for data the source does not contain are hidden instead of showing a row of dashes.
@@ -284,9 +340,9 @@ export default function ProgressReviewPage() {
     </SectionCard>
   );
   const distributionCard = (
-    <SectionCard icon={Layers} title="Commit Distribution by Project" subtitle={`Share of commits in the ${period.label.toLowerCase()}.`} badge={badge}>
+    <SectionCard icon={Layers} title="Commit Distribution by Project" subtitle="Shared repositories count for each project." badge={badge}>
       {distribution.length ? (
-        <DonutChart data={distribution} size={180} thickness={30} centerLabel="Commits" centerValue={s.totals.commits}
+        <DonutChart data={distribution} size={180} thickness={30} centerLabel="Commits" centerValue={projectTotal}
           legendValue={(d, total) => <>{((d.value / total) * 100).toFixed(1)}% <span className="text-muted fw-normal">({d.value})</span></>} />
       ) : <EmptyState title="No commits in this period" message="Choose a longer period." />}
     </SectionCard>
@@ -311,7 +367,7 @@ export default function ProgressReviewPage() {
   );
   const contributorsCard = (
     <SectionCard icon={Trophy} title="Top Contributors" subtitle={`By number of commits (${period.label.toLowerCase()}).`} badge={badge} fullHeight={false}>
-      {!caps.contributors ? <div className="text-muted small">Commit authors were not included in the recorded snapshot.</div> : (
+      {!caps.contributors ? <div className="text-muted small">No commit authors recorded.</div> : (
         <div className="d-flex flex-column gap-2">
           {s.contributors.slice(0, 5).map((c) => (
             <div key={c.name} className="d-flex align-items-center gap-2">
@@ -326,15 +382,13 @@ export default function ProgressReviewPage() {
     </SectionCard>
   );
   const commitTable = (
-    <SectionCard icon={GitCommitHorizontal} title="Commits" subtitle={`${commitRows.length} commits in the ${period.label.toLowerCase()}.`} badge={badge} noBody>
-      {source.kind !== 'recorded' ? <EmptyState title="Individual commits are not available for sample data" /> : (
+    <SectionCard icon={GitCommitHorizontal} title="Commits" subtitle={`${commitRows.length} commits · ${period.days ? 'Last ' : ''}${period.label}`} badge={badge} noBody>
         <DataTable rows={commitRows} pageSize={10} initialSort={{ key: 'committedAt', dir: 'desc' }} noun="commits" empty={<EmptyState title="No recorded commits in this period" message="Choose a longer period." />} columns={[
           { key: 'committedAt', label: 'Date', render: (c) => <span className="text-nowrap">{fmt.dateTime(c.committedAt)}</span> },
           { key: 'repository', label: 'Repository', sortValue: (c) => c.repository?.name, render: (c) => <span className="d-inline-flex align-items-center gap-1"><Github size={14} /><EntityLink entity="repositories" record={c.repository} /></span> },
           { key: 'message', label: 'Commit message', sortable: false },
           { key: 'sha', label: 'SHA', render: (c) => (c.url ? <ExtLink href={c.url} className="mono" iconSize={11}>{c.sha}</ExtLink> : <span className="mono">{c.sha}</span>) },
         ]} />
-      )}
     </SectionCard>
   );
   const heatmapCard = (
@@ -344,8 +398,13 @@ export default function ProgressReviewPage() {
   );
 
   const syncButtons = (
-    <div className="d-flex align-items-center gap-2 flex-shrink-0 ms-auto">
-      <button type="button" className="btn btn-secondary btn-sm d-inline-flex align-items-center gap-1" disabled={syncing} onClick={handleSyncAll}>
+    <div className="d-flex align-items-center gap-2 flex-wrap ms-auto">
+      {health.storageMode && (
+        <button type="button" className="btn btn-ghost btn-sm" disabled={refreshing || syncing} onClick={refresh}>
+          {refreshing ? 'Refreshing…' : 'Refresh data'}
+        </button>
+      )}
+      <button type="button" className="btn btn-secondary btn-sm d-inline-flex align-items-center gap-1" disabled={syncing || refreshing} onClick={handleSyncAll}>
         <RefreshCw size={14} className={syncing ? 'bh-spin' : ''} />
         {syncing ? 'Syncing…' : 'Sync now'}
       </button>
@@ -359,25 +418,49 @@ export default function ProgressReviewPage() {
 
   return (
     <>
-      <PageHeader title="Progress & Review" description="Monitor development progress, commit activity, branches, and pull requests across all projects."
-        actions={(
-          <>
-            <select className="bh-select-pill" value={appId} onChange={(e) => setAppId(e.target.value)} aria-label="Application">
-              <option value="">All projects</option>
-              {applicationOptions(data).map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
-            </select>
-            <SelectMenu ariaLabel="Period" value={periodKey} onChange={setPeriodKey} options={PERIODS.map((p) => ({ value: p.key, label: `Last ${p.label}` }))} />
-          </>
-        )} />
-      {source.kind === 'sample' ? (
-        <AlertBanner tone="warning" icon={FlaskConical} className="mb-4 align-items-center justify-content-between flex-wrap" actions={syncButtons}>
-          <strong>{source.label}.</strong> {source.description} <Link to="/settings?section=integrations">Settings → Integrations</Link>
-        </AlertBanner>
-      ) : (
-        <AlertBanner tone="info" icon={Info} className="mb-4 align-items-center justify-content-between flex-wrap" actions={syncButtons}>
-          <strong>{source.label}.</strong> {source.description} <Link to="/settings?section=integrations">Sync commits in Settings → Integrations</Link>.
+      <PageHeader title="Progress & Review" description="Monitor development progress, commit activity, branches, and pull requests across all projects." />
+      <div className="row g-2 mb-3" role="group" aria-label="Progress filters">
+        <div className="col-12 col-sm-6 col-lg-4">
+          <select className="bh-select-pill w-100" value={appId} aria-label="Application" onChange={e => {
+            setAppId(e.target.value);
+            setRepositoryId('');
+            clearSearch();
+          }}>
+            <option value="">All projects</option>
+            {applicationOptions(data).map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
+          </select>
+        </div>
+        <div className="col-12 col-sm-6 col-lg-5">
+          <select className="bh-select-pill w-100" value={selectedRepo?.id || ''} aria-label="Repository" onChange={e => {
+            setRepositoryId(e.target.value);
+            clearSearch();
+          }}>
+            <option value="">All repositories</option>
+            {availableRepos.map(r => <option key={r.id} value={r.id}>{r.name}</option>)}
+          </select>
+        </div>
+        <div className="col-12 col-lg-3 d-grid">
+          <SelectMenu ariaLabel="Period" value={periodKey} onChange={(key) => {
+            setPeriodKey(key);
+            const allowed = PERIODS.find(p => p.key === key).groupings;
+            if (!allowed.includes(grouping)) setGrouping(allowed[0]);
+          }} options={PERIODS.map((p) => ({ value: p.key, label: p.days ? `Last ${p.label}` : p.label }))} />
+        </div>
+      </div>
+      <AlertBanner tone="info" icon={Info} className="mb-4 align-items-center justify-content-between flex-wrap" actions={syncButtons}>
+        <strong>{health.storageMode || 'Browser storage'}</strong> · {s.byRepo.length === 1 ? s.byRepo[0].repository.name : `${s.byRepo.length} repositories`} · {s.totals.commits} commits · {period.label}
+        {lastSync && <div>Latest repository sync · {fmt.dateTime(lastSync)}</div>}
+        <Link to="/settings?section=integrations">Settings → Integrations</Link>
+      </AlertBanner>
+      {syncIssues.length > 0 && (
+        <AlertBanner tone="warning" role="alert" className="mb-4">
+          <strong>Git sync needs attention</strong>
+          {syncIssues.map(issue => (
+            <div key={issue.repositoryId}><Link to={`/repositories/${issue.repositoryId}`}>{issue.name}</Link> · {issue.message}</div>
+          ))}
         </AlertBanner>
       )}
+      {refreshError && <AlertBanner tone="danger" role="alert" className="mb-4">{refreshError}</AlertBanner>}
       <div className="mb-4" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 168px), 1fr))', gap: 14 }}>
         {metrics.map((m) => <StatCard key={m.label} {...m} />)}
       </div>
@@ -415,7 +498,12 @@ export default function ProgressReviewPage() {
               <BarChart gradient maxBar={40} data={[...s.byRepo].filter((r) => r.commits > 0).sort((a, b) => b.commits - a.commits).map((r) => ({ label: r.repository.name.length > 14 ? `${r.repository.name.slice(0, 13)}…` : r.repository.name, tooltip: r.repository.name, value: r.commits }))} valueLabel="commits" maxTicks={14} />
             </SectionCard>
           </div>
-          <div className="col-12"><SectionCard icon={AppWindow} title="Repository Statistics" noBody><DataTable rows={s.byRepo} rowKey={(r) => r.repository.id} initialSort={{ key: 'commits', dir: 'desc' }} columns={visibleColumns(repoColumns)} noun="repositories" /></SectionCard></div>
+          <div className="col-12">
+            <SectionCard icon={AppWindow} title="Repository Statistics" subtitle={`${repoRows.length} of ${s.byRepo.length} repositories`} noBody>
+              <FilterBar search={repoSearch} onSearch={setRepoSearch} placeholder="Search repository, ID or owner…" active={!!repoSearch} onClear={() => setRepoSearch('')} />
+              <DataTable rows={repoRows} rowKey={(r) => r.repository.id} initialSort={{ key: 'commits', dir: 'desc' }} columns={visibleColumns(repoColumns)} noun="repositories" />
+            </SectionCard>
+          </div>
         </div>
       )}
 
@@ -493,7 +581,7 @@ export default function ProgressReviewPage() {
                 { key: 'repository', label: 'Repository', sortValue: (p) => p.repository.name, render: (p) => <EntityLink entity="repositories" record={p.repository} /> },
                 { key: 'status', label: 'Status', render: (p) => <StatusBadge value={p.status} /> },
                 { key: 'author', label: 'Author', render: (p) => <span className="mono">{p.author}</span> },
-                { key: 'createdAt', label: 'Opened', sortValue: (p) => p.createdAt.getTime(), render: (p) => fmt.date(p.createdAt) },
+                { key: 'createdAt', label: 'Opened', sortValue: (p) => p.createdAt?.getTime() ?? 0, render: (p) => fmt.date(p.createdAt) },
               ]} />
             </SectionCard>
           </div>
@@ -534,7 +622,7 @@ export default function ProgressReviewPage() {
             </SectionCard>
           </div>
           <div className="col-xl-8">
-            <SectionCard icon={GitBranch} title="Active Branches" subtitle={`${filteredBranches.length} active branches`} noBody>
+            <SectionCard icon={GitBranch} title="Branches" subtitle={`${filteredBranches.length} recorded branches · — indicates a commit date unavailable in the registry`} noBody>
               <FilterBar
                 search={branchSearch}
                 onSearch={setBranchSearch}
@@ -546,7 +634,7 @@ export default function ProgressReviewPage() {
                 { key: 'name', label: 'Branch', render: (b) => <span className="mono">{b.name}</span> },
                 { key: 'kind', label: 'Type', render: (b) => titleCase(b.kind) },
                 { key: 'repository', label: 'Repository', sortValue: (b) => b.repository.name, render: (b) => <EntityLink entity="repositories" record={b.repository} /> },
-                { key: 'lastCommitAt', label: 'Last Commit', sortValue: (b) => b.lastCommitAt.getTime(), render: (b) => fmt.date(b.lastCommitAt) },
+                { key: 'lastCommitAt', label: 'Last Commit', sortValue: (b) => b.lastCommitAt ? new Date(b.lastCommitAt).getTime() : 0, render: (b) => fmt.date(b.lastCommitAt) },
               ]} />
             </SectionCard>
           </div>
