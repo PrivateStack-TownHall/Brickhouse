@@ -53,7 +53,7 @@ export default function ApplicationsPage() {
   ];
 
   const card = (a) => ({
-    title: a.name, id: a.id, to: `/applications/${a.id}`, avatarSrc: a.logoUrl, subtitle: a.code, description: a.description, tags: a.tags,
+    title: a.name, id: a.id, to: `/applications/${a.id}`, avatarSrc: a.logoUrl, subtitle: a.code, description: a.description, fullDescription: true, tags: a.tags,
     status: <StatusBadge value={a.lifecycle} />,
     meta: [{ icon: Building2, text: byId(data, 'companies', a.ownerId)?.name }, { icon: Layers, text: a.type }, { icon: CalendarClock, text: `Updated ${fmt.friendly(a.updatedAt)}` }],
     actions: { viewTo: `/applications/${a.id}`, editTo: `/applications/${a.id}/edit`, onDelete: () => requestDelete('applications', a.id) },

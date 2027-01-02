@@ -4,7 +4,9 @@ import IdChip from '../common/IdChip';
 import ChipList from '../common/ChipList';
 import RowActions from '../tables/RowActions';
 
-export default function EntityCard({ title, id, to, avatar, avatarSrc, status, subtitle, description, meta = [], tags = [], actions }) {
+export default function EntityCard({
+  title, id, to, avatar, avatarSrc, status, subtitle, description, fullDescription = false, meta = [], tags = [], actions,
+}) {
   const navigate = useNavigate();
   return (
     <article
@@ -28,7 +30,9 @@ export default function EntityCard({ title, id, to, avatar, avatarSrc, status, s
           {subtitle && <span className="text-muted small text-truncate">{subtitle}</span>}
         </div>
       </div>
-      <div className="bh-ecard-desc text-truncate-2">{description || <span className="text-subtle">No description.</span>}</div>
+      <div className={fullDescription ? 'bh-ecard-desc' : 'bh-ecard-desc text-truncate-2'}>
+        {description || <span className="text-subtle">No description.</span>}
+      </div>
       <ChipList items={tags} max={4} />
       {meta.length > 0 && (
         <div className="bh-ecard-foot">

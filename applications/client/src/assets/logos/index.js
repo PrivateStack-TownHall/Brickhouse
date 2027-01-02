@@ -10,7 +10,7 @@ export const brandLogos = {
 };
 
 // Vite eager glob imports for structured logo collections
-export const applicationLogos = import.meta.glob('./applications/*.{png,jpg}', { eager: true, import: 'default' });
+export const applicationLogos = import.meta.glob('./applications/*.{png,jpg,webp,svg}', { eager: true, import: 'default' });
 export const platformLogos = import.meta.glob('./platforms/*.png', { eager: true, import: 'default' });
 export const technologyLogos = import.meta.glob('./technologies/*.png', { eager: true, import: 'default' });
 
@@ -18,7 +18,7 @@ const norm = (s) => String(s || '').toLowerCase().replace(/\.js\b/g, 'js').repla
 
 const applicationLogosByName = Object.fromEntries(
   Object.entries(applicationLogos).map(([path, url]) => [
-    norm(path.replace(/^.*\/logo-/, '').replace(/\.(png|jpg)$/, '')),
+    norm(path.replace(/^.*\/logo-/, '').replace(/\.[^.]+$/, '')),
     url,
   ]),
 );
