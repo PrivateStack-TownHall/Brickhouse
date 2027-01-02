@@ -46,7 +46,7 @@ export default function ApisPage() {
   const columns = [
     { key: 'id', label: 'API ID', render: (a) => <IdChip id={a.id} /> },
     { key: 'name', label: 'API / Service Name', render: (a) => <RecordIdentity name={a.name} seed={a.id} to={`/apis/${a.id}`} subtitle={`${rel[a.id].consumers.length} consumer(s) · ${data.endpoints.filter((e) => e.apiId === a.id).length} endpoint(s)`} /> },
-    { key: 'provider', label: 'Provider Application', sortValue: (a) => rel[a.id].provider?.name, render: (a) => (rel[a.id].provider ? <EntityLink entity="applications" record={rel[a.id].provider} /> : <span className="text-subtle">{a.exposure === 'external' ? 'External' : '—'}</span>) },
+    { key: 'provider', label: 'Provider Application', sortLabel: 'Provider', sortValue: (a) => rel[a.id].provider?.name, render: (a) => (rel[a.id].provider ? <EntityLink entity="applications" record={rel[a.id].provider} /> : <span className="text-subtle">{a.exposure === 'external' ? 'External' : '—'}</span>) },
     { key: 'serviceType', label: 'Service Type' },
     { key: 'protocol', label: 'Protocol', render: (a) => <span className="bh-chip">{a.protocol}</span> },
     { key: 'baseUrl', label: 'Base URL', render: (a) => (a.baseUrl ? <span className="mono text-truncate d-inline-block" style={{ maxWidth: 180 }}>{a.baseUrl}</span> : <span className="text-subtle">—</span>) },
@@ -69,7 +69,7 @@ export default function ApisPage() {
       <SummaryCards items={summary} min={160} />
       <DataView viewKey="apis" noun="APIs & services" columns={columns} rows={rows} card={card} initialSort={{ key: 'id', dir: 'asc' }} onRowClick={(a) => navigate(`/apis/${a.id}`)}
           empty={data.apis.length === 0 ? <EmptyState icon={Plug} title="No APIs or services registered" action={<Link to="/apis/new" className="btn btn-primary"><Plus size={16} />Add API & Service</Link>} /> : undefined}
-        search={f.search} onSearch={f.setSearch} searchPlaceholder="Search name, ID, base URL, tags…" filtersActive={f.active} onClearFilters={f.clear}
+        search={f.search} onSearch={f.setSearch} searchPlaceholder="Search APIs…" filtersActive={f.active} onClearFilters={f.clear}
         filters={(
           <>
           <FilterDropdown label="Companies" value={f.filters.company} onChange={(v) => f.setFilter('company', v)} options={companyOptions(data)} />

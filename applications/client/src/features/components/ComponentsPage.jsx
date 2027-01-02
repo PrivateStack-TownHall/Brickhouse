@@ -77,7 +77,7 @@ export default function ComponentsPage() {
       <SummaryCards items={summary} min={150} />
       <DataView viewKey="components" noun="components" columns={columns} rows={rows} card={card} initialSort={{ key: 'id', dir: 'asc' }} onRowClick={(c) => navigate(`/components/${c.id}`)}
           empty={data.components.length === 0 ? <EmptyState icon={Boxes} title="No components registered" action={<Link to="/components/new" className="btn btn-primary"><Plus size={16} />Add Component</Link>} /> : undefined}
-        search={f.search} onSearch={f.setSearch} searchPlaceholder="Search name, ID, code, capabilities…" filtersActive={f.active} onClearFilters={f.clear}
+        search={f.search} onSearch={f.setSearch} searchPlaceholder="Search components…" filtersActive={f.active} onClearFilters={f.clear}
         filters={(
           <>
           <FilterDropdown label="Applications" value={f.filters.application} onChange={(v) => f.setFilter('application', v)} options={applicationOptions(data)} />

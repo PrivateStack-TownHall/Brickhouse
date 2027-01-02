@@ -65,7 +65,7 @@ export default function TechnologiesPage() {
       <SummaryCards items={summary} min={160} />
       <DataView viewKey="technologies" noun="technologies" columns={columns} rows={rows} card={card} initialSort={{ key: 'id', dir: 'asc' }} onRowClick={(t) => navigate(`/technologies/${t.id}`)}
           empty={data.technologies.length === 0 ? <EmptyState icon={Cpu} title="The catalog is empty" /> : undefined}
-        search={f.search} onSearch={f.setSearch} searchPlaceholder="Search technology, category…" filtersActive={f.active} onClearFilters={f.clear}
+        search={f.search} onSearch={f.setSearch} searchPlaceholder="Search technologies…" filtersActive={f.active} onClearFilters={f.clear}
         filters={(
           <>
           <FilterDropdown label="Categories" value={f.filters.category} onChange={(v) => f.setFilter('category', v)} options={data.categories.technologyCategories} format={(x) => x} />

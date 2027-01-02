@@ -65,7 +65,7 @@ export default function ApplicationsPage() {
       <SummaryCards items={summary} min={150} />
       <DataView viewKey="applications" noun="applications" columns={columns} rows={rows} card={card} initialSort={{ key: 'id', dir: 'asc' }} onRowClick={(a) => navigate(`/applications/${a.id}`)}
           empty={data.applications.length === 0 ? <EmptyState icon={AppWindow} title="No applications registered" message="Register the first application to start building the registry." action={<Link to="/applications/new" className="btn btn-primary"><Plus size={16} />Add Application</Link>} /> : undefined}
-        search={f.search} onSearch={f.setSearch} searchPlaceholder="Search name, ID, code, tags…" filtersActive={f.active} onClearFilters={f.clear}
+        search={f.search} onSearch={f.setSearch} searchPlaceholder="Search applications…" filtersActive={f.active} onClearFilters={f.clear}
         filters={(
           <>
           <FilterDropdown label="Companies" value={f.filters.company} onChange={(v) => f.setFilter('company', v)} options={companyOptions(data)} />

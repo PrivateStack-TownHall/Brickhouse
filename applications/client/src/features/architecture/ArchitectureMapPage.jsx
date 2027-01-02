@@ -137,10 +137,10 @@ export default function ArchitectureMapPage() {
       <PageHeader title="Architecture Map" description="A live, data-driven view of how the VSG Group ecosystem connects. Edit any record and the map updates." />
       <DetailTabs tabs={VIEWS.map((v) => ({ key: v.key, label: v.label }))} active={view} onChange={setView} />
       <div className="bh-card">
-        <div className="bh-filterbar">
-          <div className="bh-search" style={{ flex: '1 1 220px', maxWidth: 300 }}>
+        <div className="bh-filterbar bh-map-filters">
+          <div className="bh-search">
             <Search size={15} />
-            <input type="search" className="form-control" placeholder="Search nodes… (Enter to focus)" value={query} onChange={(e) => setQuery(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && searchEnter()} aria-label="Search nodes" />
+            <input type="search" className="form-control" placeholder="Search nodes…" title="Press Enter to focus a matching node" value={query} onChange={(e) => setQuery(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && searchEnter()} aria-label="Search nodes" />
           </div>
           {view === 'ecosystem' && (
             <select className="form-select" value={companyId} onChange={(e) => setCompanyId(e.target.value)} aria-label="Company">

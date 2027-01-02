@@ -10,7 +10,6 @@ import RecordIdentity from '../../components/common/RecordIdentity';
 import RowActions from '../../components/tables/RowActions';
 import StatusBadge from '../../components/badges/StatusBadge';
 import EmptyState from '../../components/common/EmptyState';
-import HBarList from '../../components/charts/HBarList';
 import { useRegistry } from '../../hooks/useRegistry';
 import { useFilters } from '../../hooks/useFilters';
 import { useDeleteRecord } from '../../hooks/useDeleteRecord';
@@ -45,8 +44,8 @@ export default function InfrastructurePage() {
   const byProvider = providers.map((p) => ({ label: p, value: data.infrastructure.filter((i) => i.provider === p).length })).sort((a, b) => b.value - a.value);
   const usedBy = (i) => usage[i.id].components.length + usage[i.id].deployments.length + usage[i.id].apis.length;
   const columns = [
-    { key: 'id', label: 'Infrastructure ID', render: (i) => <IdChip id={i.id} /> },
-    { key: 'name', label: 'Infrastructure Name', render: (i) => <RecordIdentity name={i.name} seed={i.id} src={i.logoUrl || resolveLogo(i.provider)} to={`/infrastructure/${i.id}`} /> },
+    { key: 'id', label: 'ID', render: (i) => <IdChip id={i.id} /> },
+    { key: 'name', label: 'Name', render: (i) => <RecordIdentity name={i.name} seed={i.id} src={i.logoUrl || resolveLogo(i.provider)} to={`/infrastructure/${i.id}`} /> },
     { key: 'provider', label: 'Provider' },
     { key: 'category', label: 'Category' },
     { key: 'resourceType', label: 'Resource Type', render: (i) => i.resourceType || '—' },
@@ -58,19 +57,35 @@ export default function InfrastructurePage() {
   ];
   const card = (i) => ({
     title: i.name, id: i.id, to: `/infrastructure/${i.id}`, avatarSrc: i.logoUrl || resolveLogo(i.provider), subtitle: i.provider, description: i.description, status: <StatusBadge value={i.status} />,
-    meta: [{ icon: Layers, text: `${i.category} · ${i.resourceType}` }, { icon: MapPin, text: i.region }, { icon: AppWindow, text: `${usage[i.id].applications.length} apps` }],
+    meta: [{ icon: Layers, text: [i.category, i.resourceType].filter(Boolean).join(' · ') }, { icon: MapPin, text: i.region }, { icon: AppWindow, text: `${usage[i.id].applications.length} app${usage[i.id].applications.length === 1 ? '' : 's'}` }],
     actions: { viewTo: `/infrastructure/${i.id}`, onEdit: () => setModal(i), onDelete: () => requestDelete('infrastructure', i.id) },
   });
   return (
     <>
-      <PageHeader title="Infrastructure" description="The Infrastructure Master Catalog: registered resources at each provider. No live utilization or health data is shown."
+      <PageHeader title="Infrastructure" description="Browse registered resources and see which applications use them."
         actions={<button type="button" className="btn btn-primary" onClick={() => setModal('new')}><Plus size={16} />Add Infrastructure</button>} />
       <SummaryCards items={summary} min={160} />
-      <div className="row g-4">
-        <div className="col-xl-9">
+      {byProvider.length > 0 && (
+        <section className="bh-card bh-provider-summary" aria-label="Resources by provider">
+          <h3 className="bh-card-title">Resources by provider</h3>
+          <div className="bh-provider-list">
+            {byProvider.map(({ label, value }) => {
+              const selected = f.filters.provider === label;
+              return (
+                <button key={label} type="button" aria-pressed={selected}
+                  onClick={() => f.setFilter('provider', selected ? '' : label)}>
+                  <span>{label}</span>
+                  <strong>{value}</strong>
+                </button>
+              );
+            })}
+          </div>
+        </section>
+      )}
+      <div className="bh-infrastructure-list">
           <DataView viewKey="infrastructure" noun="resources" columns={columns} rows={rows} card={card} initialSort={{ key: 'id', dir: 'asc' }} onRowClick={(i) => navigate(`/infrastructure/${i.id}`)}
               empty={data.infrastructure.length === 0 ? <EmptyState icon={Server} title="No infrastructure registered" /> : undefined}
-            search={f.search} onSearch={f.setSearch} searchPlaceholder="Search resource, provider, region…" filtersActive={f.active} onClearFilters={f.clear}
+            search={f.search} onSearch={f.setSearch} searchPlaceholder="Search resources…" filtersActive={f.active} onClearFilters={f.clear}
             filters={(
               <>
               <FilterDropdown label="Providers" value={f.filters.provider} onChange={(v) => f.setFilter('provider', v)} options={providers} format={(x) => x} />
@@ -80,13 +95,6 @@ export default function InfrastructurePage() {
               <FilterDropdown label="Statuses" value={f.filters.status} onChange={(v) => f.setFilter('status', v)} options={INFRASTRUCTURE_STATUSES} />
               </>
             )} />
-        </div>
-        <div className="col-xl-3">
-          <div className="bh-card">
-            <div className="bh-card-header"><div><h3 className="bh-card-title">Resources by provider</h3><p className="bh-card-sub">One provider can host many resources</p></div></div>
-            <div className="bh-card-body"><HBarList data={byProvider} color="var(--bh-navy)" /></div>
-          </div>
-        </div>
       </div>
       {modal && <InfrastructureFormModal resource={modal === 'new' ? null : modal} onClose={() => setModal(null)} onCreated={(id) => navigate(`/infrastructure/${id}`)} />}
       {deleteDialog}

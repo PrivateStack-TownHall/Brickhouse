@@ -53,12 +53,15 @@ export default function ActivityLogPage() {
         meta={<span className="bh-badge bh-tone-gray"><Lock size={12} />Append-only</span>} />
       <SummaryCards items={summary} min={160} />
       <div className="bh-card">
-        <FilterBar search={f.search} onSearch={f.setSearch} placeholder="Search action, description, resource ID…" active={f.active || dateActive} onClear={() => { f.clear(); setFrom(''); setTo(''); }}>
-          <div className="d-flex align-items-center gap-1">
-            <input type="date" className="form-control" style={{ width: 150 }} value={from} onChange={(e) => setFrom(e.target.value)} aria-label="From date" />
-            <span className="text-subtle">–</span>
-            <input type="date" className="form-control" style={{ width: 150 }} value={to} onChange={(e) => setTo(e.target.value)} aria-label="To date" />
-          </div>
+        <FilterBar search={f.search} onSearch={f.setSearch} placeholder="Search activity…" active={f.active || dateActive} onClear={() => { f.clear(); setFrom(''); setTo(''); }}>
+          <label className="d-flex align-items-center gap-2 small text-muted">
+            From
+            <input type="date" className="form-control" value={from} onChange={(e) => setFrom(e.target.value)} aria-label="From date" />
+          </label>
+          <label className="d-flex align-items-center gap-2 small text-muted">
+            To
+            <input type="date" className="form-control" value={to} onChange={(e) => setTo(e.target.value)} aria-label="To date" />
+          </label>
           <FilterDropdown label="Activity types" value={f.filters.category} onChange={(v) => f.setFilter('category', v)} options={Object.entries(ACTIVITY_CATEGORIES).map(([value, label]) => ({ value, label }))} />
           <FilterDropdown label="Resource types" value={f.filters.resourceType} onChange={(v) => f.setFilter('resourceType', v)} options={resourceTypes} format={(x) => x} />
           <FilterDropdown label="Applications" value={f.filters.application} onChange={(v) => f.setFilter('application', v)} options={applicationOptions(data)} />
