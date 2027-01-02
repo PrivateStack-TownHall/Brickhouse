@@ -21,6 +21,7 @@ export function RegistryProvider({ children }) {
   const healthRef = useRef(init.health);
   const revision = useRef();
   const conflict = useRef(false);
+  const saveFailed = useRef(false);
   const diskEnabledRef = useRef(false);
   const diskQueueRef = useRef(Promise.resolve());
   const [loading, setLoading] = useState(true);
@@ -30,6 +31,7 @@ export function RegistryProvider({ children }) {
     diskQueueRef.current = diskQueueRef.current.then(async () => {
       if (conflict.current) return;
       const res = await persistDatasetToDisk(ds, revision.current);
+      saveFailed.current = !res.ok;
       if (res.status === 409) conflict.current = true;
       if (res.ok) revision.current = res.revision;
       if (!diskEnabledRef.current) return;
@@ -85,6 +87,30 @@ export function RegistryProvider({ children }) {
     return () => { active = false; };
   }, [syncDisk]);
 
+  // Read the current database revision without replacing the reset point or posting a write.
+  const refreshRegistry = useCallback(async () => {
+    if (!diskEnabledRef.current) return;
+    const pending = diskQueueRef.current;
+    await pending;
+    if (saveFailed.current || conflict.current) throw Error(healthRef.current.message);
+    const current = ref.current;
+    const res = await loadDatasetFromDisk({ refresh: true });
+    if (ref.current !== current || diskQueueRef.current !== pending) return;
+    if (!res.ok) throw Error(res.error || 'Could not refresh the registry.');
+    if (res.revision === revision.current) return;
+    if (res.storage !== healthRef.current.storageMode) throw Error('Database profile changed. Reload Brickhouse to switch profiles.');
+    revision.current = res.revision;
+    ref.current = res.dataset;
+    const saved = persistDataset(res.dataset);
+    const next = {
+      ...healthRef.current, status: saved.ok ? 'ok' : 'error',
+      message: saved.error || `Connected to ${res.storage}.`,
+    };
+    healthRef.current = next;
+    setHealth(next);
+    setData(res.dataset);
+  }, []);
+
   const commit = useCallback((ds, { enablePersistence = false } = {}) => {
     ref.current = ds;
     const h = healthRef.current;
@@ -115,7 +141,7 @@ export function RegistryProvider({ children }) {
   /** Replace the whole dataset (restore / reset). Re-enables persistence. */
   const replaceDataset = useCallback((ds) => commit(ds, { enablePersistence: true }), [commit]);
 
-  const value = useMemo(() => ({ data, health, initial, run, replaceDataset, getData: () => ref.current }), [data, health, initial, run, replaceDataset]);
+  const value = useMemo(() => ({ data, health, initial, run, replaceDataset, refreshRegistry, getData: () => ref.current }), [data, health, initial, run, replaceDataset, refreshRegistry]);
   if (!health.persistence && health.status === 'error') {
     return <div role="alert" className="p-4">{health.message} Check the Brickhouse API and reload.</div>;
   }

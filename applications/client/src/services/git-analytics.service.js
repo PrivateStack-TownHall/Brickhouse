@@ -17,6 +17,7 @@ export const GIT_DATA_SOURCE = {
 };
 
 export const PERIODS = [
+  { key: 'all', label: 'All recorded', days: null, groupings: ['month'] },
   { key: '7d', label: '7 Days', days: 7, groupings: ['day'] },
   { key: '30d', label: '30 Days', days: 30, groupings: ['day', 'week'] },
   { key: '90d', label: '90 Days', days: 90, groupings: ['day', 'week', 'month'] },
@@ -45,10 +46,12 @@ function mulberry32(a) {
 const startOfDay = (d) => { const x = new Date(d); x.setHours(0, 0, 0, 0); return x; };
 export const dayKey = (d) => localDateKey(d);
 
-function createHistoryWindow(anchor) {
+function createHistoryWindow(anchor, length = HISTORY_DAYS) {
   const end = startOfDay(anchor);
-  const start = end.getTime() - (HISTORY_DAYS - 1) * DAY_MS;
-  const days = Array.from({ length: HISTORY_DAYS }, (_, i) => new Date(start + i * DAY_MS));
+  const first = new Date(end);
+  first.setDate(first.getDate() - length + 1);
+  const start = first.getTime();
+  const days = Array.from({ length }, (_, i) => new Date(first.getFullYear(), first.getMonth(), first.getDate() + i));
   return { end, start, days };
 }
 
@@ -62,99 +65,58 @@ const cache = new Map();
 
 /** Recorded commits if any exist, otherwise the labelled sample. */
 export function buildGitData(ds, anchor = new Date()) {
-  return (ds.commits || []).length ? buildRecordedGit(ds, anchor) : buildGitSample(ds, anchor);
+  const hasSnapshots = ds.repositories?.some(r => Array.isArray(r.syncedBranches) || Array.isArray(r.syncedPrs));
+  return ds.commits?.length || hasSnapshots ? buildRecordedGit(ds, anchor) : buildGitSample(ds, anchor);
 }
 
 const recordedCache = new WeakMap();
 
 /** Aggregate recorded commits into the same shape as the sample. */
 export function buildRecordedGit(ds, anchor = new Date()) {
-  const { end, start, days } = createHistoryWindow(anchor);
-  const key = dayKey(end);
+  const key = dayKey(anchor);
   const cached = recordedCache.get(ds);
   if (cached?.key === key) return cached.result;
+  const today = startOfDay(anchor);
+  const age = value => {
+    const days = Math.round((today - startOfDay(value)) / DAY_MS);
+    return Number.isFinite(days) ? days : 0;
+  };
+  let length = HISTORY_DAYS;
+  for (const c of ds.commits) length = Math.max(length, age(c.committedAt) + 1);
+  for (const repo of ds.repositories) {
+    for (const pr of repo.syncedPrs || []) length = Math.max(length, age(pr.createdAt) + 1);
+  }
+  const { end, days } = createHistoryWindow(anchor, length);
+  const indexOf = value => length - 1 - age(value);
   const byRepo = new Map((ds.repositories || []).map((r) => [r.id, []]));
   ds.commits.forEach((c) => byRepo.get(c.repositoryId)?.push(c));
   const repos = (ds.repositories || []).map((repo) => {
     const { apps, lifecycle } = resolveRepoLifecycle(ds, repo, 'active');
-    const level = LEVEL[lifecycle] ?? 1.5;
-    const rand = mulberry32(hash(repo.id + repo.name));
     const list = byRepo.get(repo.id) || [];
-    const daily = new Array(HISTORY_DAYS).fill(0);
-    const byContributor = {};
+    const daily = new Array(length).fill(0);
+    const byContributor = Object.create(null);
     let last = null;
 
     for (const c of list) {
-      const idx = Math.round((startOfDay(c.committedAt).getTime() - start) / DAY_MS);
-      if (idx >= 0 && idx < HISTORY_DAYS) {
+      const idx = indexOf(c.committedAt);
+      if (idx >= 0 && idx < length) {
         daily[idx] += 1;
-        const author = c.author?.trim() || CONTRIBUTORS[Math.abs(hash(repo.name + (c.sha || ''))) % CONTRIBUTORS.length];
-        if (!byContributor[author]) byContributor[author] = new Array(HISTORY_DAYS).fill(0);
-        byContributor[author][idx] += 1;
+        const author = c.author?.trim();
+        if (author) {
+          if (!byContributor[author]) byContributor[author] = new Array(length).fill(0);
+          byContributor[author][idx] += 1;
+        }
       }
       if (!last || c.committedAt > last) last = c.committedAt;
     }
 
-    if (list.length > 0 && Object.keys(byContributor).length === 0) {
-      const defaultAuthor = CONTRIBUTORS[Math.abs(hash(repo.name)) % CONTRIBUTORS.length];
-      byContributor[defaultAuthor] = [...daily];
-    }
-
-    const lastIdx = daily.reduce((li, v, i) => (v > 0 ? i : li), -1);
-    const activeDays = daily.map((v, i) => (v > 0 ? i : -1)).filter((i) => i >= 0);
-    const pick = () => (activeDays.length ? activeDays[Math.floor(rand() * activeDays.length)] : Math.max(0, lastIdx >= 0 ? lastIdx : HISTORY_DAYS - 1));
-
-    let branches;
-    if (Array.isArray(repo.syncedBranches) && repo.syncedBranches.length > 0) {
-      branches = repo.syncedBranches.map((b) => ({
-        name: b.name,
-        kind: b.kind || 'chore',
-        lastIdx: HISTORY_DAYS - 1,
-      }));
-    } else {
-      branches = [{ name: repo.mainBranch || 'main', kind: 'main', lastIdx: Math.max(lastIdx, 0) }];
-      if (level > 0.8) {
-        branches.push({ name: 'develop', kind: 'develop', lastIdx: Math.max(lastIdx, 0) });
-      }
-      const nBranches = Math.max(2, Math.round(level * 2 + (list.length > 0 ? 2 : 0)));
-      for (let b = 0; b < nBranches; b += 1) {
-        const kind = BRANCH_KINDS[(b + 2) % BRANCH_KINDS.length];
-        branches.push({ name: `${kind}/${repo.code || 'task'}-${100 + b * 17}`, kind, lastIdx: pick() });
-      }
-    }
-
-    const totalCommits = daily.reduce((a, b) => a + b, 0);
-    const team = Object.keys(byContributor).length ? Object.keys(byContributor) : CONTRIBUTORS.slice(0, 3);
-    let prs;
-    if (Array.isArray(repo.syncedPrs)) {
-      prs = repo.syncedPrs.map((pr) => {
-        const rawIdx = pr.createdAt ? Math.round((startOfDay(pr.createdAt).getTime() - start) / DAY_MS) : HISTORY_DAYS - 1;
-        const idx = Math.max(0, Math.min(HISTORY_DAYS - 1, rawIdx));
-        return {
-          number: pr.number,
-          title: pr.title || '',
-          idx,
-          status: pr.status || 'closed',
-          author: pr.author || team[0],
-          createdAt: pr.createdAt || null,
-          url: pr.url || null,
-        };
-      });
-    } else {
-      const prCount = Math.max(list.length > 0 ? 2 : 1, Math.round(totalCommits / 4));
-      prs = Array.from({ length: prCount }, (_, p) => {
-        const idx = pick();
-        const age = HISTORY_DAYS - 1 - idx;
-        const r = rand();
-        const status = age < 14 ? (r < 0.5 ? 'open' : r < 0.9 ? 'merged' : 'closed') : r < 0.8 ? 'merged' : r < 0.95 ? 'closed' : 'open';
-        return {
-          number: 100 + p + 1,
-          idx,
-          status,
-          author: team[p % team.length],
-        };
-      });
-    }
+    const commitsBySha = new Map(list.map(c => [c.sha, c.committedAt]));
+    const branches = (repo.syncedBranches || []).map(b => ({
+      ...b, lastCommitAt: commitsBySha.get(b.sha) || b.lastCommitAt || null,
+    }));
+    const prs = (repo.syncedPrs || []).map(pr => ({
+      ...pr, idx: pr.createdAt ? indexOf(pr.createdAt) : null,
+    }));
 
     return {
       repository: repo,
@@ -164,7 +126,7 @@ export function buildRecordedGit(ds, anchor = new Date()) {
       byContributor,
       branches,
       prs,
-      lastCommitAt: last || (lastIdx >= 0 ? new Date(days[lastIdx].getTime() + 15 * 3600000).toISOString() : null),
+      lastCommitAt: last,
     };
   });
   const withCommits = repos.filter((r) => r.lastCommitAt).length;
@@ -173,10 +135,12 @@ export function buildRecordedGit(ds, anchor = new Date()) {
   const result = {
     source: {
       kind: 'recorded', label: synced ? 'Synced commits' : 'Recorded commits', synced,
-      description: synced
-        ? `${ds.commits.length} commits across ${withCommits} repositories are saved locally, including provider sync results.`
-        : `${ds.commits.length} commits across ${withCommits} repositories are recorded in the registry.`,
-      caps: { branches: true, prs: true, contributors: true },
+      description: `${ds.commits.length} commits across ${withCommits} repositories are recorded in the registry.`,
+      caps: {
+        branches: ds.repositories.some(r => Array.isArray(r.syncedBranches)),
+        prs: ds.repositories.some(r => Array.isArray(r.syncedPrs)),
+        contributors: ds.commits.some(c => c.author?.trim()),
+      },
     },
     end, days, repos,
     commits: [...ds.commits].sort((a, b) => b.committedAt.localeCompare(a.committedAt)).map((c) => ({ ...c, repository: repoById.get(c.repositoryId) })),
@@ -270,18 +234,19 @@ export function bucketKey(date, grouping) {
  * opts: { days, grouping, repositoryIds? (Set) }
  */
 export function summarizeGit(sample, { days, grouping = 'day', repositoryIds = null }) {
-  const from = HISTORY_DAYS - days;
+  const length = sample.days.length;
+  const from = Math.max(0, length - (days ?? length));
   const repos = sample.repos.filter((r) => !repositoryIds || repositoryIds.has(r.repository.id));
   const sum = (arr) => arr.slice(from).reduce((a, b) => a + b, 0);
 
   const buckets = new Map();
-  for (let i = from; i < HISTORY_DAYS; i += 1) {
+  for (let i = from; i < length; i += 1) {
     const k = bucketKey(sample.days[i], grouping);
     if (!buckets.has(k)) buckets.set(k, { key: k, date: sample.days[i], value: 0 });
   }
   const contributors = new Map();
   const byRepo = repos.map((r) => {
-    for (let i = from; i < HISTORY_DAYS; i += 1) if (r.daily[i]) buckets.get(bucketKey(sample.days[i], grouping)).value += r.daily[i];
+    for (let i = from; i < length; i += 1) if (r.daily[i]) buckets.get(bucketKey(sample.days[i], grouping)).value += r.daily[i];
     const contrib = Object.entries(r.byContributor).map(([name, arr]) => [name, sum(arr)]).filter(([, n]) => n > 0);
     for (const [name, n] of contrib) {
       const c = contributors.get(name) || { name, commits: 0, repositories: new Set() };
@@ -289,8 +254,8 @@ export function summarizeGit(sample, { days, grouping = 'day', repositoryIds = n
       c.repositories.add(r.repository.id);
       contributors.set(name, c);
     }
-    const prs = r.prs.filter((p) => p.idx >= from);
-    const branches = r.branches.filter((b) => b.lastIdx >= from);
+    const prs = days == null ? r.prs : r.prs.filter(p => p.idx != null && p.idx >= from && p.idx < length);
+    const branches = sample.source.kind === 'recorded' ? r.branches : r.branches.filter(b => b.lastIdx >= from);
     return {
       repository: r.repository,
       applications: r.applications,
@@ -313,7 +278,7 @@ export function summarizeGit(sample, { days, grouping = 'day', repositoryIds = n
   const branchKinds = {};
   byRepo.forEach((r) => r.branchList.forEach((b) => { branchKinds[b.kind] = (branchKinds[b.kind] || 0) + 1; }));
   const heat = [];
-  for (let i = from; i < HISTORY_DAYS; i += 1) heat.push({ date: sample.days[i], count: repos.reduce((a, r) => a + r.daily[i], 0) });
+  for (let i = from; i < length; i += 1) heat.push({ date: sample.days[i], count: repos.reduce((a, r) => a + r.daily[i], 0) });
 
   return {
     totals: {

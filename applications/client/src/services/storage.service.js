@@ -159,7 +159,7 @@ function sessionSeed(initial, source) {
   }
 }
 
-export async function loadDatasetFromDisk() {
+export async function loadDatasetFromDisk({ refresh = false } = {}) {
   if (!canUseDiskApi()) return { ok: false, available: false };
   let res;
   try {
@@ -204,6 +204,7 @@ export async function loadDatasetFromDisk() {
     if (applied.length) {
       ds = appendSystemActivity(ds, 'Schema migrated', `Dataset migrated ${applied.join(', ')}; user data preserved.`);
     }
+    if (refresh) return { ok: true, dataset: ds, revision: body.revision, storage: body.storage };
     const initial = sessionSeed(ds, body.storage || 'json');
     const saved = persistDataset(ds);
     return { ok: true, available: true, migrated: applied.length > 0, dataset: ds, initial, saved, revision: body.revision, storage: body.storage };
